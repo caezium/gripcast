@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { get } from "svelte/store";
-  import { app, view, loadPlace, setLive, selectDay, setHour, recentsStore, FEATURED } from "./lib/stores";
+  import { app, view, loadPlace, setLive, selectDay, setHour, refreshPlace, retrySelection, recentsStore, FEATURED } from "./lib/stores";
   import { t as trStore, tg as tgStore, lang, setLang, LANGS, HINT_RECENTS, SHARE_LABEL, COPIED_LABEL, COMPARE_LABEL, NEXTGOOD_LABEL, NOTIFY_LABEL, TOOLS_LABEL, LAP_LABEL } from "./lib/i18n";
   import { theoreticalLap, fmtLap, defaultBaseline, lengthBaseline, KART_CLASS } from "./lib/laptime";
   import { PERSONAL, isPersonalTrack, personalLimit } from "./lib/personal";
@@ -13,7 +13,6 @@
   import { ENGINES, ENGINE_MAP, jet, turnsStr, vsBaseline } from "./lib/jetting";
   import { COMPOUNDS, COMPOUND_MAP, coldPressure } from "./lib/tyres";
   import { fetchWeather, liveW, dayW, hourW, type Weather } from "./lib/weather";
-  import { activate } from "./lib/a11y";
   import { trackNow, pad, lsGet } from "./lib/util";
   import { scoreOf, precipCat } from "./lib/score";
   import { computeSky, type SkyOut } from "./lib/sky";
@@ -23,12 +22,15 @@
   import TrendsGraph from "./components/TrendsGraph.svelte";
   import RainTimeline from "./components/RainTimeline.svelte";
   import Contribute from "./components/Contribute.svelte";
+  import MessageSignup from "./components/MessageSignup.svelte";
 
   $: tr = $trStore;
   $: tg = $tgStore;
 
   let searchOpen = false, quickOpen = false, detailsOpen = false, langOpen = false, timelineOpen = false, graphOpen = false;
   let contribOpen = false;
+  let messageOpen = false, pickingMessageTrack = false;
+  let messageComp: MessageSignup;
   let quickPos = { left: 0, top: 0 }, detailsPos = { left: 0, top: 0 }, langPos = { left: 0, top: 0 };
   let placeEl: HTMLElement, condDetEl: HTMLElement, globeEl: HTMLElement, quickEl: HTMLElement, detailsEl: HTMLElement, langEl: HTMLElement;
   let searchComp: any;
@@ -77,7 +79,9 @@
   $: dateLabel = $view ? new Date($view.selDate + "T00:00").toLocaleDateString($lang, { month: "short", day: "numeric" }) : "";
   $: scoreText = $view ? $view.score.s10.toFixed(1) : "?";
   $: moodClass = $view ? "m-" + $view.score.mood : "";
-  $: tagline = $view ? tg("tags", $view.score.tagKey) : tr("reading");
+  $: tagline = $view ? tg("tags", $view.score.tagKey)
+    : $app.error || $app.hourlyStatus === "error" ? "Conditions unavailable"
+    : $app.loading || $app.hourlyStatus === "loading" ? tr("reading") : tr("tapBegin");
   $: placeName = $app.name || tr("tapBegin");
 
   $: detailRows = $view ? [
@@ -116,7 +120,7 @@
   let baseBump = 0;
   function baseKey() { return `gc_base:${$app.lat?.toFixed(3)},${$app.lon?.toFixed(3)}`; }
   // personalization (Shenzhen only — calibrated from the user's .xrk telemetry)
-  let personalOn = localStorage.getItem("gc_personal") !== "0";
+  let personalOn = localStorage.getItem("gc_personal") === "1";
   let myLapsOpen = false;
   $: isPersonal = $app.lat != null && $app.lon != null && isPersonalTrack($app.lat, $app.lon);
   $: personalActive = personalOn && isPersonal;
@@ -141,11 +145,12 @@
   function scoreClick() { if (!$view) { openSearch(); return; } lapMode = !lapMode; localStorage.setItem("gc_lapmode", lapMode ? "1" : "0"); }
 
   // ---- conditions dashboard (Apple-Weather-inspired) ----
-  let layoutMode = (localStorage.getItem("gc_layout") as "scroll" | "twopane" | "overlay") || "scroll";
-  const LAYOUTS = ["scroll", "twopane", "overlay"] as const;
-  let dashOpen = false; // overlay mode
+  let showSidebar = localStorage.getItem("gc_layout") === "twopane";
   let scrolled = false;
-  function cycleLayout() { layoutMode = LAYOUTS[(LAYOUTS.indexOf(layoutMode) + 1) % 3]; localStorage.setItem("gc_layout", layoutMode); dashOpen = false; }
+  function toggleSidebar() {
+    showSidebar = !showSidebar;
+    localStorage.setItem("gc_layout", showSidebar ? "twopane" : "scroll");
+  }
   $: dayHourly = $app.selDate ? $app.hourly[$app.selDate] : null;
   $: dashHours = dayHourly ? buildHours(dayHourly, baseline) : [];
   $: nowHour = $view ? ($view.live ? trackNow($app.tzOffset).h : $view.selHour) : 12;
@@ -153,7 +158,7 @@
   $: sun = $view && $app.data ? { rise: hm($app.data.daily.sunrise[$view.idx]), set: hm($app.data.daily.sunset[$view.idx]) } : null;
   function hm(iso: string) { const t = (iso || "").split("T")[1] || ""; return t.slice(0, 5); }
   function onPaneScroll(e: Event) { scrolled = (e.target as HTMLElement).scrollTop > 80; }
-  $: if (typeof document !== "undefined") document.body.classList.toggle("lay-twopane", layoutMode === "twopane");
+  $: if (typeof document !== "undefined") document.body.classList.toggle("lay-twopane", showSidebar);
 
   function onHour(e: Event) { setHour(+(e.target as HTMLInputElement).value); }
   // per-day scores — recomputed once per forecast (data ref change), not on every hour-scrub
@@ -168,7 +173,12 @@
   function toggleDetails() { if (!$view) return; quickOpen = false; if (detailsOpen) { detailsOpen = false; return; } const r = condDetEl.getBoundingClientRect(); detailsPos = { left: Math.min(innerWidth - 360, Math.max(16, r.left - 40)), top: r.top - 10 }; detailsOpen = true; }
   function toggleLang() { quickOpen = false; detailsOpen = false; if (langOpen) { langOpen = false; return; } const r = globeEl.getBoundingClientRect(); langPos = { left: r.left, top: r.bottom + 8 }; langOpen = true; }
   function pick(p: any) { quickOpen = false; loadPlace(p.lat, p.lon, p.name); }
-  function onSelect(e: CustomEvent) { searchOpen = false; loadPlace(e.detail.lat, e.detail.lon, e.detail.name); }
+  function onSelect(e: CustomEvent) {
+    searchOpen = false;
+    if (pickingMessageTrack) {
+      pickingMessageTrack = false; messageComp.useTrack({ ...e.detail, timezone: "" }); messageOpen = true;
+    } else loadPlace(e.detail.lat, e.detail.lon, e.detail.name);
+  }
   function openSearch() { quickOpen = false; searchOpen = true; }
   function geoFromQuick() { quickOpen = false; searchOpen = true; setTimeout(() => searchComp?.triggerGeo(), 60); }
 
@@ -179,8 +189,9 @@
     if (detailsOpen && !condDetEl?.contains(tgt) && !detailsEl?.contains(tgt) && !(e.target as HTMLElement)?.id?.includes("blurbDet")) detailsOpen = false;
   }
   function onKey(e: KeyboardEvent) {
-    if (e.key === "/" && !searchOpen && (document.activeElement as HTMLElement)?.tagName !== "INPUT") { e.preventDefault(); openSearch(); }
-    if (e.key === "Escape") { searchOpen = false; quickOpen = false; detailsOpen = false; langOpen = false; myLapsOpen = false; contribOpen = false; }
+    const editing = (e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable=true]");
+    if (e.key === "/" && !searchOpen && !editing) { e.preventDefault(); openSearch(); }
+    if (e.key === "Escape") { searchOpen = false; quickOpen = false; detailsOpen = false; langOpen = false; myLapsOpen = false; contribOpen = false; messageOpen = false; pickingMessageTrack = false; }
   }
   function onBlurbClick(e: MouseEvent) { if ((e.target as HTMLElement).id === "blurbDet") toggleDetails(); }
   function toggleTimeline() { timelineOpen = !timelineOpen; }
@@ -261,7 +272,13 @@
   }
 
   onMount(() => {
-    const iv = setInterval(updateClock, 1000); updateClock();
+    const iv = setInterval(() => {
+      updateClock();
+      if (document.visibilityState === "visible") void refreshPlace();
+    }, 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") void refreshPlace(); };
+    document.addEventListener("visibilitychange", onVisible);
+    updateClock();
     (async () => {
       const r = parseHash();
       if (r) {
@@ -273,7 +290,7 @@
       }
     })();
     addEventListener("hashchange", onHashChange);
-    return () => { clearInterval(iv); removeEventListener("hashchange", onHashChange); };
+    return () => { clearInterval(iv); removeEventListener("hashchange", onHashChange); document.removeEventListener("visibilitychange", onVisible); };
   });
 </script>
 
@@ -290,7 +307,7 @@
 <Fx mode={skyOut.fxMode} precip={$view ? $view.w.precip : 0} wind={windVal} dark={!skyOut.lightSky} />
 <div class="vignette"></div>
 
-{#if layoutMode === "twopane"}
+{#if showSidebar}
   <aside class="sidebar">
     <div class="sb-title">tracks</div>
     {#each $recentsStore as r}<button class="sb-item" class:cur={Math.abs(r.lat - ($app.lat ?? 0)) < 1e-3 && Math.abs(r.lon - ($app.lon ?? 0)) < 1e-3} on:click={() => pick(r)}><span class="sb-nm">{r.name}</span></button>{/each}
@@ -299,7 +316,7 @@
   </aside>
 {/if}
 
-<div class="rightpane" class:scrollable={layoutMode !== "overlay"} on:scroll={onPaneScroll}>
+<div class="rightpane" on:scroll={onPaneScroll}>
 <div class="stage">
   <div class="topbar">
     <div class="topleft">
@@ -312,69 +329,66 @@
   </div>
 
   <div class="center">
-    <div class="place" bind:this={placeEl} on:click={toggleQuick} role="button" tabindex="0"><span class="nm">{placeName}</span><span class="chev">▾</span></div>
+    <button type="button" class="place" bind:this={placeEl} on:click={toggleQuick}  ><span class="nm">{placeName}</span><span class="chev">▾</span></button>
     {#key (lapMode ? "lap" : scoreText) + moodClass}
-      <div class="score {moodClass} fade" class:lapmode={lapMode && lap} role="button" tabindex="0" aria-label={lapMode && lap ? lapL.bestLap + " " + fmtLap(lap.sec) : scoreText + " / 10 — " + tagline} on:click={scoreClick} use:activate={scoreClick}>
+      <button type="button" class="score {moodClass} fade" class:lapmode={lapMode && lap}   aria-label={lapMode && lap ? lapL.bestLap + " " + fmtLap(lap.sec) : scoreText + " / 10 — " + tagline} on:click={scoreClick} >
         {#if lapMode && lap}{fmtLap(lap.sec)}{:else if lapMode}—{:else}{scoreText}<span class="den">/10</span>{/if}
-      </div>
+      </button>
     {/key}
     <div class="tagline">{tagline}</div>
+    <button class="modetog" on:click={() => (messageOpen = true)}>Get conditions by iMessage</button>
+    {#if $app.error || $app.hourlyStatus === "error"}
+      <div class="subtag" role="status">Couldn't load conditions for this date. <button class="unit" on:click={retrySelection}>Try again</button></div>
+    {:else if $app.stale}
+      <div class="subtag" role="status">Couldn't refresh. Showing the last available conditions. <button class="unit" on:click={() => refreshPlace(true)}>Retry</button></div>
+    {/if}
     {#if $view}
-      <div class="subtag">{#if lapMode && lap}{#if personalActive}★ personal · {lap.gapSec >= 0 ? "+" : ""}{lap.gapSec.toFixed(1)}s vs your limit · PB {fmtLap(PERSONAL.fastest)}{:else}≈ {lapL.bestLap} · {KART_CLASS} · {lap.gapSec >= 0 ? "+" : ""}{lap.gapSec.toFixed(1)}s {lapL.vsIdeal}{/if}{:else if lapMode}{KART_CLASS} · ↓ {lapL.baseline}{:else}{tg("why", $view.score.whyKey)}{/if}</div>
+      <div class="subtag">{#if lapMode && lap}{#if personalActive}★ example calibration · {lap.gapSec >= 0 ? "+" : ""}{lap.gapSec.toFixed(1)}s vs fitted limit · PB {fmtLap(PERSONAL.fastest)}{:else}≈ {lapL.bestLap} · {KART_CLASS} · {lap.gapSec >= 0 ? "+" : ""}{lap.gapSec.toFixed(1)}s {lapL.vsIdeal}{/if}{:else if lapMode}{KART_CLASS} · ↓ {lapL.baseline}{:else}{tg("why", $view.score.whyKey)}{/if}</div>
       <div class="modetog-row">
-        <span class="modetog" on:click={scoreClick} use:activate={scoreClick} role="button" tabindex="0">{lapMode ? lapL.showScore : lapL.showLap}</span>
+        <button type="button" class="modetog" on:click={scoreClick}   >{lapMode ? lapL.showScore : lapL.showLap}</button>
         {#if isPersonal}
-          <span class="modetog ptog" class:on={personalOn} on:click={togglePersonal} use:activate={togglePersonal} role="button" tabindex="0">★ personal</span>
-          <span class="modetog" on:click={() => (myLapsOpen = true)} use:activate={() => (myLapsOpen = true)} role="button" tabindex="0">📊 my laps</span>
+          <button type="button" class="modetog ptog" class:on={personalOn} on:click={togglePersonal}   >★ example calibration</button>
+          <button type="button" class="modetog" on:click={() => (myLapsOpen = true)}   >📊 example laps</button>
         {/if}
       </div>
       <div class="stats">
         <span><span class="lab">{$view.live ? tr("nowLbl") : pad($app.selHour) + ":00"}</span> <b>{$fmt.temp($view.w.feels)}</b></span>
-        <span class="det" bind:this={condDetEl} on:click={toggleDetails} role="button" tabindex="0"><b>{$view.score.label}</b></span>
+        <button type="button" class="det" bind:this={condDetEl} on:click={toggleDetails}  ><b>{$view.score.label}</b></button>
         <span><span class="lab">{tr("wind")}</span> <b>{$fmt.speed($view.w.wind)}</b>{#if $view.w.dir != null}<span class="wdir" style="transform:rotate({($view.w.dir + 180) % 360}deg)">↑</span>{/if}</span>
       </div>
       <div class="scrub show">
         <input type="range" min="0" max="23" step="1" value={$app.selHour} on:input={onHour} aria-label="hour" />
-        <div class="lab"><span>{$view.live ? tr("nowLbl") : pad($app.selHour) + ":00"}</span><span class="nowbtn" on:click={setLive} role="button" tabindex="0">{tr("scrubNow")}</span></div>
+        <div class="lab"><span>{$view.live ? tr("nowLbl") : pad($app.selHour) + ":00"}</span><button type="button" class="nowbtn" on:click={setLive}  >{tr("scrubNow")}</button></div>
       </div>
       <RainTimeline hd={curHourly} {fromHour} live={$view.live} />
     {/if}
   </div>
 
   <div class="blurb" on:click={onBlurbClick} role="presentation">{@html tr("blurbHtml")}</div>
-  <div class="hint">{HINT_RECENTS[$lang] || HINT_RECENTS.en} · <b on:click={toggleTimeline} role="button" tabindex="0">▣ {tr("timeline")}</b> · <b on:click={toggleGraph} role="button" tabindex="0">📈 {tr("trends")}</b> · <b on:click={cycleLayout} role="button" tabindex="0">▭ {layoutMode}</b>{#if layoutMode === "overlay"} · <b on:click={() => (dashOpen = true)} role="button" tabindex="0">☷ conditions</b>{/if}</div>
+  <div class="hint">{HINT_RECENTS[$lang] || HINT_RECENTS.en} · <button type="button" on:click={toggleTimeline}  >▣ {tr("timeline")}</button> · <button type="button" on:click={toggleGraph}  >📈 {tr("trends")}</button> · <button type="button" aria-pressed={showSidebar} on:click={toggleSidebar}>▭ sidebar</button></div>
 </div>
 
-{#if layoutMode !== "overlay" && $view}
+{#if $view}
   <section class="dashwrap">
     <Dashboard hours={dashHours} nowH={nowHour} live={$view.live} {hl} {sun} place={$app.name} />
   </section>
 {/if}
 </div>
 
-{#if layoutMode === "overlay" && dashOpen && $view}
-  <div class="dashoverlay" on:click|self={() => (dashOpen = false)} role="presentation">
-    <div class="dashoverlay-inner">
-      <button class="dclose" on:click={() => (dashOpen = false)} aria-label="close">✕</button>
-      <Dashboard hours={dashHours} nowH={nowHour} live={$view.live} {hl} {sun} place={$app.name} />
-    </div>
-  </div>
-{/if}
-
-{#if scrolled && layoutMode !== "overlay"}
+{#if scrolled}
   <div class="minihdr"><b>{$app.name}</b> · {lapMode && lap ? fmtLap(lap.sec) : scoreText + "/10"}</div>
 {/if}
 
 {#if quickOpen}
   <div class="popup anim-pop" bind:this={quickEl} style="left:{quickPos.left}px;top:{quickPos.top}px">
     <div class="head">{tr("jumpTo")}</div>
-    <div class="row" on:click={openSearch} role="button" tabindex="0"><span class="ic">🔍</span><span class="nm">{tr("searchPlaces")}</span></div>
-    <div class="row" on:click={geoFromQuick} role="button" tabindex="0"><span class="ic">◎</span><span class="nm">{tr("nearMe")}</span></div>
-    {#if $app.lat != null}<div class="row" on:click={shareLink} use:activate={shareLink} role="button" tabindex="0"><span class="ic">🔗</span><span class="nm">{SHARE_LABEL[$lang] || SHARE_LABEL.en}</span></div>{/if}
-    {#if $app.data}<div class="row" on:click={openCompare} use:activate={openCompare} role="button" tabindex="0"><span class="ic">⇄</span><span class="nm">{COMPARE_LABEL[$lang] || COMPARE_LABEL.en}</span></div>{/if}
-    <div class="row" on:click={() => { quickOpen = false; contribOpen = true; }} role="button" tabindex="0"><span class="ic">📤</span><span class="nm">contribute laps</span></div>
-    {#if $recentsStore.length}<div class="head">{tr("recent")}</div>{#each $recentsStore as r}<div class="row" on:click={() => pick(r)} role="button" tabindex="0"><span class="ic">◷</span><span class="nm">{r.name}</span></div>{/each}{/if}
-    <div class="head">{tr("featured")}</div>{#each FEATURED.slice(0, 5) as f}<div class="row" on:click={() => pick(f)} role="button" tabindex="0"><span class="ic">🏁</span><span class="nm">{f.name}</span><span class="sub">{f.sub}</span></div>{/each}
+    <button type="button" class="row" on:click={openSearch}  ><span class="ic">🔍</span><span class="nm">{tr("searchPlaces")}</span></button>
+    <button type="button" class="row" on:click={geoFromQuick}  ><span class="ic">◎</span><span class="nm">{tr("nearMe")}</span></button>
+    {#if $app.lat != null}<button type="button" class="row" on:click={shareLink}   ><span class="ic">🔗</span><span class="nm">{SHARE_LABEL[$lang] || SHARE_LABEL.en}</span></button>{/if}
+    {#if $app.data}<button type="button" class="row" on:click={openCompare}   ><span class="ic">⇄</span><span class="nm">{COMPARE_LABEL[$lang] || COMPARE_LABEL.en}</span></button>{/if}
+    <button type="button" class="row" on:click={() => { quickOpen = false; contribOpen = true; }}  ><span class="ic">📤</span><span class="nm">contribute laps</span></button>
+    {#if $recentsStore.length}<div class="head">{tr("recent")}</div>{#each $recentsStore as r}<button type="button" class="row" on:click={() => pick(r)}  ><span class="ic">◷</span><span class="nm">{r.name}</span></button>{/each}{/if}
+    <div class="head">{tr("featured")}</div>{#each FEATURED.slice(0, 5) as f}<button type="button" class="row" on:click={() => pick(f)}  ><span class="ic">🏁</span><span class="nm">{f.name}</span><span class="sub">{f.sub}</span></button>{/each}
   </div>
 {/if}
 
@@ -415,7 +429,7 @@
       {/if}
       {#if nextGood}
         <div class="jet" style="margin-top:11px">{NEXTGOOD_LABEL[$lang] || NEXTGOOD_LABEL.en}: <b>{nextGood.label}</b> · {nextGood.s.toFixed(1)}
-          {#if canNotify}<span class="nowbtn" on:click={notifyMe} use:activate={notifyMe} role="button" tabindex="0" style="margin-left:8px">🔔 {NOTIFY_LABEL[$lang] || NOTIFY_LABEL.en}</span>{/if}
+          {#if canNotify}<button type="button" class="nowbtn" on:click={notifyMe}    style="margin-left:8px">🔔 {NOTIFY_LABEL[$lang] || NOTIFY_LABEL.en}</button>{/if}
         </div>
       {/if}
     </div>
@@ -425,7 +439,7 @@
 {#if langOpen}
   <div class="popup anim-pop" bind:this={langEl} style="left:{langPos.left}px;top:{langPos.top}px">
     <div class="head">{tr("language")}</div>
-    {#each LANGS as [c, n]}<div class="row" class:sel={c === $lang} on:click={() => { setLang(c); langOpen = false; }} role="button" tabindex="0"><span class="ic">{c === $lang ? "●" : "○"}</span><span class="nm">{n}</span><span class="sub">{c.toUpperCase()}</span></div>{/each}
+    {#each LANGS as [c, n]}<button type="button" class="row" class:sel={c === $lang} on:click={() => { setLang(c); langOpen = false; }}  ><span class="ic">{c === $lang ? "●" : "○"}</span><span class="nm">{n}</span><span class="sub">{c.toUpperCase()}</span></button>{/each}
   </div>
 {/if}
 
@@ -439,7 +453,7 @@
 
 {#if myLapsOpen}
   <div class="popup anim-pop" id="mylaps">
-    <div class="ml-close" on:click={() => (myLapsOpen = false)} use:activate={() => (myLapsOpen = false)} role="button" tabindex="0">✕</div>
+    <button type="button" class="ml-close" on:click={() => (myLapsOpen = false)}   >✕</button>
     <MyLaps />
   </div>
 {/if}
@@ -447,17 +461,17 @@
 {#if timelineOpen && $app.data}
   <div class="timeline">
     {#each $app.data.daily.time as ds, i}
-      <div class="tl-day" class:today={i === $app.todayIdx} class:sel={ds === $app.selDate} on:click={() => selectDay(i)} role="button" tabindex="0">
+      <button type="button" class="tl-day" class:today={i === $app.todayIdx} class:sel={ds === $app.selDate} on:click={() => selectDay(i)}  >
         <div class="bar" style="height:{6 + dayScore(i) * 4}px"></div>
         <div class="d">{i === $app.todayIdx ? tr("nowLbl") : fmtDay(ds)}</div>
-      </div>
+      </button>
     {/each}
   </div>
 {/if}
 
 {#if compareOpen && compare && $view}
   <div class="popup anim-pop cmp" id="compare">
-    <div class="head">{COMPARE_LABEL[$lang] || COMPARE_LABEL.en}<span class="cmpclose" on:click={closeCompare} use:activate={closeCompare} role="button" tabindex="0">✕</span></div>
+    <div class="head">{COMPARE_LABEL[$lang] || COMPARE_LABEL.en}<button type="button" class="cmpclose" on:click={closeCompare}   >✕</button></div>
     <div class="cmpcols">
       <div class="cmpcol">
         <div class="cn">{$app.name}</div>
@@ -478,5 +492,8 @@
 
 {#if copied}<div class="toast">{COPIED_LABEL[$lang] || COPIED_LABEL.en}</div>{/if}
 
-<SearchModal bind:this={searchComp} open={searchOpen} pickMode={searchMode} on:select={onSelect} on:compare={onCompare} on:close={() => { searchOpen = false; searchMode = "select"; }} />
+<SearchModal bind:this={searchComp} open={searchOpen} pickMode={searchMode} on:select={onSelect} on:compare={onCompare} on:close={() => { searchOpen = false; searchMode = "select"; if (pickingMessageTrack) { pickingMessageTrack = false; messageOpen = true; } }} />
 <Contribute open={contribOpen} on:close={() => (contribOpen = false)} />
+<MessageSignup bind:this={messageComp} open={messageOpen}
+  currentTrack={$app.lat != null && $app.lon != null ? { name: $app.name, lat: $app.lat, lon: $app.lon, timezone: $app.data?.timezone || "" } : null}
+  on:close={() => (messageOpen = false)} on:track={() => { messageOpen = false; pickingMessageTrack = true; searchMode = "select"; openSearch(); }} />

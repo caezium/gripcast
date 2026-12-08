@@ -1,8 +1,9 @@
 import "leaflet/dist/leaflet.css";
 import "./app.css";
 import App from "./App.svelte";
+import { mount } from "svelte";
 
-const app = new App({ target: document.getElementById("app")! });
+const app = mount(App, { target: document.getElementById("app")! });
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {

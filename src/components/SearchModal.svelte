@@ -5,6 +5,7 @@
   import { recentsStore, FEATURED } from "../lib/stores";
   import { photon, overpassAround, dist, dedupe, parseCoords, type Place } from "../lib/geo";
   import MapView from "./MapView.svelte";
+  import { dialogFocus } from "../lib/a11y";
 
   export let open = false;
   export let pickMode: "select" | "compare" = "select";
@@ -75,6 +76,7 @@
     return [...tracks, ...places];
   })();
   function onKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === "ArrowDown") { e.preventDefault(); selIdx = Math.min(selIdx + 1, navRows.length - 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); selIdx = Math.max(selIdx - 1, 0); }
     else if (e.key === "Enter") {
@@ -87,17 +89,18 @@
 
 {#if open}
 <div class="search" on:click|self={() => dispatch("close")} role="presentation">
-  <div class="search-box">
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Choose a track" tabindex="-1" use:dialogFocus>
     <div class="search-top">
       <div class="input-wrap" class:loading class:has-val={!!q}>
-        <span class="mag">🔍</span>
-        <input bind:this={inputEl} bind:value={q} on:input={onInput} on:keydown={onKey} type="text" placeholder={tr("ph")} autocomplete="off" />
-        <span class="spin"></span><span class="clr" on:click={clear} role="button" tabindex="-1">✕</span>
+        <span class="mag" aria-hidden="true">🔍</span>
+        <input class="search-input" bind:this={inputEl} bind:value={q} on:input={onInput} on:keydown={onKey} type="text" aria-label="Search for a track or place" placeholder={tr("ph")} autocomplete="off" autocapitalize="none" spellcheck="false" />
+        <span class="spin" aria-hidden="true"></span><button type="button" class="clr" on:click={clear} aria-label="Clear search">✕</button>
       </div>
       <div class="seg">
-        <button class:active={viewMode === "list"} on:click={() => (viewMode = "list")}>{tr("list")}</button>
-        <button class:active={viewMode === "map"} on:click={() => (viewMode = "map")}>{tr("map")}</button>
+        <button type="button" class:active={viewMode === "list"} aria-pressed={viewMode === "list"} on:click={() => (viewMode = "list")}>{tr("list")}</button>
+        <button type="button" class:active={viewMode === "map"} aria-pressed={viewMode === "map"} on:click={() => (viewMode = "map")}>{tr("map")}</button>
       </div>
+      <button type="button" class="search-close" on:click={() => dispatch("close")} aria-label="Close track search">✕</button>
     </div>
 
     <div class="panelbody">
@@ -106,26 +109,26 @@
       {:else}
         <div class="sugg">
           {#if screen === "browse"}
-            <div class="row geo" class:sel={selIdx === 0} on:click={doGeo} role="button" tabindex="-1"><span class="ic">◎</span><span class="nm">{tr("nearMe")}</span></div>
+            <button type="button" class="row geo" class:sel={selIdx === 0} on:click={doGeo}  ><span class="ic">◎</span><span class="nm">{tr("nearMe")}</span></button>
             {#if $recentsStore.length}
               <div class="secthead"><span class="tw">▾</span>{tr("recent")}<span class="cnt">{$recentsStore.length}</span></div>
-              {#each $recentsStore as r}<div class="row" on:click={() => choose({ ...r })} role="button" tabindex="-1"><span class="ic">◷</span><span class="nm">{r.name}</span></div>{/each}
+              {#each $recentsStore as r}<button type="button" class="row" on:click={() => choose({ ...r })}  ><span class="ic">◷</span><span class="nm">{r.name}</span></button>{/each}
             {/if}
             <div class="secthead"><span class="tw">▾</span>{tr("featured")}<span class="cnt">{FEATURED.length}</span></div>
-            {#each FEATURED as f}<div class="row" on:click={() => choose(f)} role="button" tabindex="-1"><span class="ic">🏁</span><span class="nm">{f.name}</span><span class="sub">{f.sub}</span></div>{/each}
+            {#each FEATURED as f}<button type="button" class="row" on:click={() => choose(f)}  ><span class="ic">🏁</span><span class="nm">{f.name}</span><span class="sub">{f.sub}</span></button>{/each}
           {:else if screen === "nearby"}
-            {#if myLoc}<div class="row" on:click={chooseMyLoc} role="button" tabindex="-1"><span class="ic">📍</span><span class="nm">{tr("myLoc")}</span></div>{/if}
+            {#if myLoc}<button type="button" class="row" on:click={chooseMyLoc}  ><span class="ic">📍</span><span class="nm">{tr("myLoc")}</span></button>{/if}
             <div class="secthead"><span class="tw">▾</span>{tr("tracks")}<span class="cnt">{near.length}</span>{#if trackLoading}<span class="mini"></span>{/if}</div>
-            {#each near as r}<div class="row" on:click={() => choose(r)} role="button" tabindex="-1"><span class="ic">🏁</span><span class="nm">{r.name}</span>{#if myLoc}<span class="dist">{dist(myLoc.lat, myLoc.lon, r.lat, r.lon).toFixed(0)} km</span>{/if}</div>{/each}
+            {#each near as r}<button type="button" class="row" on:click={() => choose(r)}  ><span class="ic">🏁</span><span class="nm">{r.name}</span>{#if myLoc}<span class="dist">{dist(myLoc.lat, myLoc.lon, r.lat, r.lon).toFixed(0)} km</span>{/if}</button>{/each}
             {#if !near.length && !trackLoading}<div class="empty">{tr("noMatch")}</div>{/if}
           {:else}
             {#if tracks.length || trackLoading}
-              <div class="secthead" class:collapsed={collapsed.tracks} on:click={() => (collapsed.tracks = !collapsed.tracks)} role="button" tabindex="-1"><span class="tw">▾</span>{tr("tracks")}<span class="cnt">{tracks.length}</span>{#if trackLoading}<span class="mini"></span>{/if}</div>
-              {#if !collapsed.tracks}<div class="sect">{#each tracks as r}<div class="row" on:click={() => choose(r)} role="button" tabindex="-1"><span class="ic">🏁</span><span class="nm">{r.name}</span>{#if r.sub}<span class="sub">{r.sub}</span>{/if}</div>{/each}</div>{/if}
+              <button type="button" class="secthead" class:collapsed={collapsed.tracks} on:click={() => (collapsed.tracks = !collapsed.tracks)}  ><span class="tw">▾</span>{tr("tracks")}<span class="cnt">{tracks.length}</span>{#if trackLoading}<span class="mini"></span>{/if}</button>
+              {#if !collapsed.tracks}<div class="sect">{#each tracks as r}<button type="button" class="row" on:click={() => choose(r)}  ><span class="ic">🏁</span><span class="nm">{r.name}</span>{#if r.sub}<span class="sub">{r.sub}</span>{/if}</button>{/each}</div>{/if}
             {/if}
             {#if places.length}
-              <div class="secthead" class:collapsed={collapsed.places} on:click={() => (collapsed.places = !collapsed.places)} role="button" tabindex="-1"><span class="tw">▾</span>{tr("places")}<span class="cnt">{places.length}</span></div>
-              {#if !collapsed.places}<div class="sect">{#each places as r}<div class="row" on:click={() => choose(r)} role="button" tabindex="-1"><span class="ic">◷</span><span class="nm">{r.name}</span>{#if r.sub}<span class="sub">{r.sub}</span>{/if}</div>{/each}</div>{/if}
+              <button type="button" class="secthead" class:collapsed={collapsed.places} on:click={() => (collapsed.places = !collapsed.places)}  ><span class="tw">▾</span>{tr("places")}<span class="cnt">{places.length}</span></button>
+              {#if !collapsed.places}<div class="sect">{#each places as r}<button type="button" class="row" on:click={() => choose(r)}  ><span class="ic">◷</span><span class="nm">{r.name}</span>{#if r.sub}<span class="sub">{r.sub}</span>{/if}</button>{/each}</div>{/if}
             {/if}
             {#if !tracks.length && !places.length && !trackLoading}<div class="empty">{tr("noMatch")}</div>{/if}
           {/if}

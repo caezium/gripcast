@@ -1,5 +1,6 @@
 import { scoreOf, type W } from "./score";
 import { hourW, type Hourly } from "./weather";
+import { bestSessionWindow } from "./session-window";
 
 /** Moist-air density from temp (°C), station pressure (hPa), humidity (%). */
 export function airDensity(tempC: number, pressureHpa?: number, humidity?: number) {
@@ -24,13 +25,8 @@ export function trackTemp(tempC: number, cloud?: number, daylight = true): numbe
 
 /** Best 2-hour window (highest average score) in the rest of the day. */
 export function bestWindow(hd: Hourly | null, fromHour: number) {
-  if (!hd || hd.code.length < 2) return null;
-  let best = { start: fromHour, end: fromHour + 2, score: -1 };
-  for (let i = 0; i < hd.code.length - 1; i++) {
-    const hour = hd.time[i] ? +hd.time[i].slice(11, 13) : i;
-    if (hour < fromHour) continue;
-    const avg = (scoreOf(hourW(hd, i)).s10 + scoreOf(hourW(hd, i + 1)).s10) / 2;
-    if (avg > best.score) best = { start: hour, end: hour + 2, score: avg };
-  }
-  return best.score < 0 ? null : best;
+  if (!hd) return null;
+  return bestSessionWindow(hd.time.map((time, i) => ({
+    hour: +time.slice(11, 13), score: scoreOf(hourW(hd, i)).s10,
+  })), fromHour);
 }

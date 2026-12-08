@@ -32,7 +32,9 @@
       layer.clearLayers();
       tracks.forEach((tk) => {
         const m = L.marker([tk.lat, tk.lon], { icon: L.divIcon({ className: "", html: `<div class="mk">🏁</div>`, iconSize: [22, 22], iconAnchor: [11, 18] }) });
-        m.bindTooltip(tk.name, { direction: "top" });
+        const label = document.createElement("span");
+        label.textContent = tk.name;
+        m.bindTooltip(label, { direction: "top" });
         m.on("click", () => dispatch("select", { lat: tk.lat, lon: tk.lon, name: tk.name }));
         layer.addLayer(m);
       });

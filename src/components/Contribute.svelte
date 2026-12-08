@@ -1,9 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher } from "svelte";
+  import { dialogFocus } from "../lib/a11y";
   import { get } from "svelte/store";
   import { app } from "../lib/stores";
   import { parseXrk, type XrkParse } from "../lib/xrk";
-  import { shareData, uploadContribution, CONTRIBUTE_URL, type ContribMeta } from "../lib/contribute";
+  import { CONTRIBUTION_ENDPOINT, uploadContribution } from "../lib/contribute";
+  import { isLapTime, MAX_CONTRIBUTION_LAPS, type ContribMeta } from "../lib/contribution-data";
   import { fmtLap } from "../lib/laptime";
 
   export let open = false;
@@ -15,35 +17,59 @@
   ];
 
   let fileInput: HTMLInputElement;
-  let file: File | null = null;
+  let fileName = "";
   let parsed: XrkParse | null = null;
   let pasteVal = "";
   let klass = localStorage.getItem("gc_class") || CLASSES[0];
-  let handle = localStorage.getItem("gc_handle") || "";
-  let status: "idle" | "parsing" | "ready" | "sending" | "done" | "local" | "error" = "idle";
+  let status: "idle" | "parsing" | "ready" | "sending" | "done" | "error" = "idle";
   let errMsg = "";
   let dragOver = false;
+  let revision = 0;
+  let submission: { id: string; payload: string } | undefined;
 
-  // reset transient state each time the modal opens (keep saved class/handle)
   let prevOpen = false;
   $: { if (open && !prevOpen) reset(); prevOpen = open; }
-  function reset() { file = null; parsed = null; pasteVal = ""; status = "idle"; errMsg = ""; dragOver = false; }
+  function reset() {
+    revision++;
+    submission = undefined;
+    fileName = ""; parsed = null; pasteVal = ""; status = "idle"; errMsg = ""; dragOver = false;
+  }
   function close() { dispatch("close"); }
 
+  function showError(message: string) {
+    errMsg = message;
+    status = "error";
+  }
+  function preview(data: XrkParse, name = "") {
+    const laps = data.laps.filter(isLapTime);
+    if (!laps.length) { showError("No valid lap times found."); return; }
+    if (laps.length > MAX_CONTRIBUTION_LAPS) {
+      showError(`Choose a session with at most ${MAX_CONTRIBUTION_LAPS.toLocaleString()} laps.`);
+      return;
+    }
+    parsed = { ...data, laps };
+    fileName = name;
+    status = "ready";
+  }
+
   async function onFile(f: File | null) {
-    if (!f) return;
-    file = f; status = "parsing"; errMsg = "";
+    if (!f || status === "sending") return;
+    const current = ++revision;
+    parsed = null; fileName = ""; submission = undefined; errMsg = "";
+    if (!f.name.toLowerCase().endsWith(".xrk")) { showError("Choose an AiM .xrk file."); return; }
+    if (f.size > 8 * 1024 * 1024) { showError("Choose an .xrk file up to 8 MB."); return; }
+    status = "parsing";
     try {
-      parsed = parseXrk(await f.arrayBuffer());
-      if (!parsed.laps.length) { errMsg = "No laps found in that file."; status = "error"; parsed = null; return; }
-      status = "ready";
+      const data = await f.arrayBuffer();
+      if (current === revision) preview(parseXrk(data), f.name);
     } catch {
-      errMsg = "Couldn't read that .xrk file."; status = "error"; parsed = null;
+      if (current === revision) showError("Couldn't read that .xrk file.");
     }
   }
   function onPick(e: Event) {
-    const t = e.target as HTMLInputElement;
-    onFile(t.files && t.files.length ? t.files[0] : null);
+    if (!(e.currentTarget instanceof HTMLInputElement)) return;
+    void onFile(e.currentTarget.files?.[0] ?? null);
+    e.currentTarget.value = "";
   }
   function onDrop(e: DragEvent) {
     e.preventDefault(); dragOver = false;
@@ -51,35 +77,41 @@
     if (f) onFile(f);
   }
   function applyPaste() {
-    const nums = pasteVal.split(/[^0-9.]+/).map(Number).filter((x) => x > 0 && x < 600);
-    if (!nums.length) { errMsg = "No lap times found in that text."; status = "error"; return; }
-    const flying = nums.filter((x) => x >= 15 && x <= 180);
-    parsed = { date: "", time: "", laps: nums, best: flying.length ? Math.min(...flying) : Math.min(...nums) };
-    file = null; status = "ready"; errMsg = "";
+    if (status === "sending") return;
+    revision++;
+    parsed = null; fileName = ""; submission = undefined; errMsg = "";
+    const laps = pasteVal.split(/[\s,;]+/).map(Number).filter(isLapTime);
+    if (!laps.length || laps.length > MAX_CONTRIBUTION_LAPS) {
+      preview({ date: "", time: "", laps, best: null });
+      return;
+    }
+    const flying = laps.filter((x) => x >= 15 && x <= 180);
+    preview({ date: "", time: "", laps, best: Math.min(...(flying.length ? flying : laps)) });
   }
 
   async function submit() {
-    if (!parsed) return;
-    if (klass) localStorage.setItem("gc_class", klass);
-    localStorage.setItem("gc_handle", handle);
+    if (status === "sending" || status === "parsing") return;
+    if (!parsed) { showError("Choose an AiM file or paste your lap times first."); return; }
+    try { localStorage.setItem("gc_class", klass); } catch { /* A preference must not block upload. */ }
     const s = get(app);
     const meta: ContribMeta = {
       track: s.name || "", lat: s.lat, lon: s.lon,
-      klass, handle: handle.trim(),
-      date: parsed.date, time: parsed.time,
-      nLaps: parsed.laps.length, best: parsed.best, laps: parsed.laps,
+      klass, date: parsed.date.slice(0, 40), time: parsed.time.slice(0, 40),
+      laps: parsed.laps,
     };
-    if (!$shareData) { status = "local"; return; }
+    const payload = JSON.stringify(meta);
+    if (submission?.payload !== payload) submission = { id: crypto.randomUUID(), payload };
+    const current = revision;
     status = "sending"; errMsg = "";
-    const r = await uploadContribution(meta, file);
-    if (r.ok) status = "done";
-    else if (r.skipped) status = "local";
-    else { errMsg = r.error || "Upload failed — try again."; status = "error"; }
+    const error = await uploadContribution(meta, submission.id);
+    if (current !== revision) return;
+    if (error) showError(error);
+    else status = "done";
   }
 
   $: best = parsed ? parsed.best : null;
   $: lapCount = parsed ? parsed.laps.length : 0;
-  $: vizLaps = parsed ? parsed.laps.filter((x) => x >= 10 && x <= 200) : [];
+  $: vizLaps = parsed ? parsed.laps.filter((x) => x >= 10 && x <= 200).slice(0, 72) : [];
   $: vizMin = vizLaps.length ? Math.min(...vizLaps) : 0;
   $: vizMax = vizLaps.length ? Math.max(...vizLaps) : 1;
   $: vizBars = vizLaps.map((l) => ({ l, h: 5 + 26 * (vizMax - l) / ((vizMax - vizMin) || 1), best: l === best }));
@@ -87,15 +119,15 @@
 
 {#if open}
 <div class="cmodal" on:click|self={close} role="presentation">
-  <div class="cbox">
+  <div class="cbox" role="dialog" aria-modal="true" aria-labelledby="contribute-title" tabindex="-1" use:dialogFocus>
     <div class="chead">
-      <span class="ctitle">Contribute your laps</span>
+      <h2 class="ctitle" id="contribute-title">Contribute your laps</h2>
       <button class="cx" on:click={close} aria-label="close">✕</button>
     </div>
 
-    {#if status === "done" || status === "local"}
+    {#if status === "done"}
       <div class="cdone">
-        <div class="cbig">{status === "done" ? "Thanks — your laps are in. 🏁" : "Saved on this device — not shared."}</div>
+        <div class="cbig" role="status">Laps uploaded.</div>
         {#if parsed}
           <div class="cprev">
             <div class="cstat"><span class="cnum">{best != null ? fmtLap(best) : "—"}</span><span class="clab">best</span></div>
@@ -107,29 +139,29 @@
         <button class="clink" on:click={reset}>Add another</button>
       </div>
     {:else}
-      <div class="cbody">
-        <div class="cdrop" class:over={dragOver} class:has={!!parsed}
+      <form class="cbody" aria-labelledby="contribute-title" action={CONTRIBUTION_ENDPOINT} method="post" on:submit|preventDefault={submit}>
+        <button type="button" class="cdrop" class:over={dragOver} class:has={!!parsed}
+             disabled={status === "sending"}
              on:click={() => fileInput.click()}
              on:dragover|preventDefault={() => (dragOver = true)}
              on:dragleave={() => (dragOver = false)}
-             on:drop={onDrop}
-             role="button" tabindex="0">
+             on:drop={onDrop}>
           {#if status === "parsing"}
             <span class="cdrop-h">reading…</span>
           {:else if parsed}
-            <span class="cdrop-h">{file ? file.name : "lap times"} · {lapCount} laps</span>
+            <span class="cdrop-h">{fileName || "lap times"} · {lapCount} laps</span>
             <span class="cdrop-s">tap to choose a different file</span>
           {:else}
             <span class="cdrop-h">Drop an AiM .xrk file</span>
             <span class="cdrop-s">or tap to browse</span>
           {/if}
-          <input bind:this={fileInput} type="file" accept=".xrk" on:change={onPick} hidden />
-        </div>
+        </button>
+        <input bind:this={fileInput} type="file" accept=".xrk" on:change={onPick} hidden />
 
         <details class="cpaste">
           <summary>or paste lap times (from any logger)</summary>
-          <textarea bind:value={pasteVal} rows="2" placeholder="e.g. 42.9, 43.1, 42.7"></textarea>
-          <button class="csm" on:click={applyPaste}>use these</button>
+          <textarea name="lap-times" bind:value={pasteVal} rows="2" maxlength="100000" aria-label="Lap times in seconds" placeholder="e.g. 42.9, 43.1, 42.7"></textarea>
+          <button type="button" class="csm" disabled={status === "sending"} on:click={applyPaste}>use these</button>
         </details>
 
         {#if parsed}
@@ -145,31 +177,17 @@
           {/if}
         {/if}
 
-        <div class="cfields">
-          <label class="cf">
-            <span>class</span>
-            <select bind:value={klass}>{#each CLASSES as c}<option value={c}>{c}</option>{/each}</select>
-          </label>
-          <label class="cf">
-            <span>name (optional)</span>
-            <input type="text" bind:value={handle} maxlength="32" placeholder="anonymous" />
-          </label>
-        </div>
+        <label class="cf">
+          <span>class</span>
+          <select name="class" bind:value={klass} disabled={status === "sending"}>{#each CLASSES as c}<option value={c}>{c}</option>{/each}</select>
+        </label>
 
-        <div class="cshare">
-          <p class="cnote">Your laps help improve grip &amp; lap-time accuracy for {get(app).name || "this track"}.</p>
-          <label class="ctoggle">
-            <input type="checkbox" bind:checked={$shareData} />
-            <span>Share my laps to improve GripCast (anonymous)</span>
-          </label>
-        </div>
+        {#if errMsg}<div class="cerr" role="alert">{errMsg}</div>{/if}
 
-        {#if errMsg}<div class="cerr">{errMsg}</div>{/if}
-
-        <button class="cbtn" disabled={!parsed || status === "sending"} on:click={submit}>
-          {status === "sending" ? "Sending…" : $shareData ? "Submit" : "Save locally"}
+        <button type="submit" class="cbtn" disabled={status === "sending" || status === "parsing"}>
+          {status === "sending" ? "Uploading…" : "Upload laps"}
         </button>
-      </div>
+      </form>
     {/if}
   </div>
 </div>
@@ -201,7 +219,7 @@
   }
   .cdrop.over, .cdrop:hover { border-color: rgb(var(--accent)); background: rgba(255, 255, 255, 0.03); }
   .cdrop.has { border-style: solid; border-color: rgba(var(--accent), 0.6); }
-  .cdrop-h { font-weight: 600; }
+  .cdrop-h { font-weight: 600; overflow-wrap: anywhere; }
   .cdrop-s { font-size: 12px; color: rgba(255, 255, 255, 0.5); }
 
   .cpaste { font-size: 12.5px; color: rgba(255, 255, 255, 0.62); }
@@ -226,17 +244,11 @@
   .cbars i { flex: 1; min-width: 2px; background: rgba(255, 255, 255, 0.28); border-radius: 1px; }
   .cbars i.best { background: rgb(var(--accent)); }
 
-  .cfields { display: flex; gap: 10px; }
   .cf { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
-  .cf select, .cf input {
+  .cf select {
     background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 9px; color: #fff; padding: 8px; font: inherit;
   }
-
-  .cshare { background: rgba(255, 255, 255, 0.04); border-radius: 12px; padding: 11px 12px; }
-  .cnote { margin: 0 0 8px; font-size: 12.5px; color: rgba(255, 255, 255, 0.68); line-height: 1.45; }
-  .ctoggle { display: flex; align-items: center; gap: 9px; cursor: pointer; font-size: 13px; }
-  .ctoggle input { width: 16px; height: 16px; accent-color: rgb(var(--accent)); }
 
   .cerr { color: #ff9a8a; font-size: 12.5px; }
 

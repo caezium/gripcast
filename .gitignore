@@ -16,3 +16,9 @@ dist/
 .wrangler/
 
 .env
+.env.*
+!.env.example
+.scguard/
+imessage/.state.json
+imessage/*.sqlite*
+imessage/data/

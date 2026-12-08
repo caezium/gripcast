@@ -1,0 +1,19 @@
+{
+  "name": "gripcast-imessage",
+  "private": true,
+  "type": "module",
+  "description": "GripCast iMessage signup, track forecasts, and opt-in morning texts",
+  "scripts": {
+    "digest": "bun run src/cli.ts digest",
+    "send": "bun run src/cli.ts send",
+    "listen": "bun run src/cli.ts listen",
+    "start": "bun run src/server.ts",
+    "check": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "spectrum-ts": "^9.3.1"
+  },
+  "overrides": {
+    "@opentelemetry/core": "2.12.1"
+  }
+}

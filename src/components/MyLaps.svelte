@@ -36,16 +36,16 @@
 
 <div class="mylaps">
   <div class="ml-head">
-    <span>my laps · {PERSONAL.track}</span>
+    <span>example laps · {PERSONAL.track}</span>
     <span class="ml-sub">{PERSONAL.cls} · {PSESSIONS.length} sessions</span>
   </div>
 
   <div class="ml-stat">
-    PB <b>{fmtLap(PERSONAL.fastest)}</b> · limit now <b>{fmtLap(PERSONAL.limitNow)}</b> ·
-    improving <b>{improveWk}s/wk</b>
+    Recorded PB <b>{fmtLap(PERSONAL.fastest)}</b> · fitted limit <b>{fmtLap(PERSONAL.limitNow)}</b> ·
+    fitted change <b>{improveWk}s/wk</b>
   </div>
 
-  <div class="ml-cap">lap time over time — you're getting faster</div>
+  <div class="ml-cap">lap time over time · one driver's March–May 2026 sessions</div>
   <svg viewBox="0 0 {W} {H}" style="color:var(--dim)">
     {#each [42, 46, 50, 54] as g}
       <line x1={L} y1={yT(g)} x2={R} y2={yT(g)} stroke="rgba(128,128,128,.16)" />
@@ -57,7 +57,7 @@
   </svg>
   <div class="ml-legend"><span class="lg dry">dry</span><span class="lg wet">wet</span><span class="lg off">off-day</span><span class="lg lim">limit (fit)</span></div>
 
-  <div class="ml-cap">lap time vs grip — your laps vs GripCast's estimate</div>
+  <div class="ml-cap">lap time vs grip — recorded laps vs GripCast's estimate</div>
   <svg viewBox="0 0 {W} {H}" style="color:var(--dim)">
     {#each [42, 46, 50, 54] as g}
       <line x1={L} y1={yT(g)} x2={R} y2={yT(g)} stroke="rgba(128,128,128,.16)" />
@@ -67,5 +67,5 @@
     <path d={curve} stroke="rgba(230,170,90,.9)" stroke-width="1.8" fill="none" />
     {#each norm as p}<circle cx={xG(p.grip)} cy={yT(p.ny)} r="2.6" fill={color(p)} />{/each}
   </svg>
-  <div class="ml-legend"><span class="lg est">GripCast estimate</span><span class="lg dry">your laps (trend-adjusted)</span></div>
+  <div class="ml-legend"><span class="lg est">GripCast estimate</span><span class="lg dry">recorded laps (trend-adjusted)</span></div>
 </div>

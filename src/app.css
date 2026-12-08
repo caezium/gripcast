@@ -26,6 +26,10 @@ body.light-sky {
   --panel: rgba(250,251,253,.84); --panelBorder: rgba(20,30,50,.14);
 }
 * { box-sizing:border-box; margin:0; padding:0; }
+button { appearance:none; border:0; background:none; font:inherit; color:inherit; text-align:inherit; cursor:pointer; }
+button.row, button.secthead { width:100%; }
+button.score { display:block; margin-inline:auto; }
+:focus-visible { outline:2px solid currentColor; outline-offset:4px; }
 html,body { height:100%; }
 body {
   font-family:var(--sans); color:var(--ink); min-height:100%;
@@ -125,8 +129,7 @@ body.light-sky .vignette { opacity:.3; }
 .hint { position:absolute; right:38px; bottom:32px; z-index:4; text-align:right; font-family:var(--mono); font-size:12.5px; line-height:1.7; color:var(--dimmer); }
 
 /* ---------- layout shells ---------- */
-.rightpane { position:relative; z-index:3; height:100vh; }
-.rightpane.scrollable { overflow-y:auto; overflow-x:hidden; }
+.rightpane { position:relative; z-index:3; height:100vh; overflow-y:auto; overflow-x:hidden; }
 .rightpane::-webkit-scrollbar { width:9px; } .rightpane::-webkit-scrollbar-thumb { background:rgba(128,128,128,.28); border-radius:9px; }
 .stage { min-height:100vh; }
 body.lay-twopane .rightpane { margin-left:288px; }
@@ -145,9 +148,6 @@ body.lay-twopane .minihdr { left:288px; }
 
 /* ---------- dashboard ---------- */
 .dashwrap { position:relative; z-index:3; max-width:780px; margin:0 auto; padding:4px 20px 70px; }
-.dashoverlay { position:fixed; inset:0; z-index:42; overflow-y:auto; background:rgba(8,8,14,.5); backdrop-filter:blur(9px); -webkit-backdrop-filter:blur(9px); }
-.dashoverlay-inner { position:relative; max-width:680px; margin:6vh auto; padding:0 18px 40px; }
-.dashoverlay .dclose { position:absolute; top:-2px; right:22px; background:var(--panel); border:1px solid var(--panelBorder); color:var(--ink); border-radius:10px; width:34px; height:34px; cursor:pointer; font-size:14px; }
 .dash { display:flex; flex-direction:column; gap:14px; }
 .dash-place { font-family:var(--mono); font-size:13px; color:var(--dim); text-align:center; }
 .dash-hl { background:var(--panel); border:1px solid var(--panelBorder); border-radius:18px; padding:14px 16px;
@@ -173,7 +173,7 @@ body.lay-twopane .minihdr { left:288px; }
 .cleg { display:flex; gap:14px; font-family:var(--mono); font-size:10px; color:var(--dim); padding:2px 2px 4px; }
 .cleg .lg::before { content:"—"; margin-right:4px; }
 .cleg .g::before { color:#46dc96; } .cleg .l::before { color:rgba(230,170,90,.9); } .cleg .w::before { color:rgb(var(--accent)); } .cleg .gu::before { color:rgba(127,176,224,.6); } .cleg .ar::before { content:""; } .cleg .ar { color:var(--dim); }
-.hint b { color:var(--dim); cursor:pointer; }
+.hint button { color:var(--dim); cursor:pointer; font-weight:700; }
 
 .popup { position:fixed; z-index:30; min-width:300px; max-width:min(440px,92vw);
   background:var(--panel); border:1px solid var(--panelBorder); border-radius:16px;
@@ -236,20 +236,28 @@ body.lay-twopane .minihdr { left:288px; }
 body.light-sky .search { background:rgba(40,52,72,.34); }
 .search-box { width:min(580px,92vw); }
 .search-top { display:flex; gap:8px; align-items:center; }
-.input-wrap { position:relative; flex:1; }
-.input-wrap .mag { position:absolute; left:15px; top:50%; transform:translateY(-50%); color:var(--dim); font-size:14px; pointer-events:none; }
+.input-wrap { position:relative; flex:1; min-width:0; }
+.input-wrap .mag { position:absolute; z-index:1; inset-inline-start:14px; top:50%; transform:translateY(-50%); color:var(--dim); font-size:14px; pointer-events:none; }
 .input-wrap .spin { position:absolute; right:14px; top:50%; transform:translateY(-50%); width:15px; height:15px; border-radius:50%; border:2px solid rgba(128,128,128,.3); border-top-color:rgb(var(--accent)); animation:spin .8s linear infinite; display:none; }
 .input-wrap.loading .spin { display:block; }
-.input-wrap .clr { position:absolute; right:12px; top:50%; transform:translateY(-50%); color:var(--dim); cursor:pointer; font-size:16px; display:none; }
+.input-wrap .clr { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); width:36px; height:36px; text-align:center; color:var(--dim); border-radius:9px; font-size:16px; display:none; }
 .input-wrap.has-val .clr { display:block; } .input-wrap.loading .clr { display:none; }
 @keyframes spin { to { transform:translateY(-50%) rotate(360deg); } }
-#q { width:100%; font-family:var(--mono); font-size:17px; color:var(--ink);
-  background:var(--panel); border:1px solid var(--panelBorder); border-radius:14px; padding:15px 40px 15px 38px; outline:none;
-  backdrop-filter:blur(24px) saturate(1.6); -webkit-backdrop-filter:blur(24px) saturate(1.6); }
-#q::placeholder { color:var(--dim); }
-.seg { display:inline-flex; gap:2px; padding:3px; border-radius:12px; background:var(--panel); border:1px solid var(--panelBorder); }
+.search-input { display:block; width:100%; min-height:48px; font:inherit; font-size:1rem; color:var(--ink);
+  appearance:none; background:var(--panel); border:1px solid var(--panelBorder); border-radius:14px; padding:10px 40px;
+  user-select:text; -webkit-user-select:text; }
+.search-input::placeholder { color:var(--dim); opacity:1; }
+.search-input:focus-visible { outline:2px solid rgb(var(--accent)); outline-offset:2px; }
+.search-close { flex:none; display:grid; place-items:center; width:44px; height:44px; border-radius:12px; color:var(--ink); }
+.search-close:hover, .input-wrap .clr:hover { background:var(--panel); color:var(--ink); }
+.seg { display:inline-flex; flex:none; gap:2px; padding:3px; border-radius:12px; background:var(--panel); border:1px solid var(--panelBorder); }
 .seg button { font-family:var(--mono); font-size:13px; color:var(--dim); background:transparent; border:none; padding:9px 13px; border-radius:9px; cursor:pointer; }
 .seg button.active { color:var(--ink); background:rgba(128,128,128,.2); }
+@media (max-width:460px) {
+  .search-top { flex-wrap:wrap; }
+  .input-wrap { flex-basis:100%; }
+  .search-close { margin-inline-start:auto; }
+}
 .panelbody { margin-top:8px; background:var(--panel); border:1px solid var(--panelBorder); border-radius:16px;
   backdrop-filter:blur(24px) saturate(1.6); -webkit-backdrop-filter:blur(24px) saturate(1.6); overflow:hidden; }
 .sugg { max-height:58vh; overflow-y:auto; color:var(--ink); }

@@ -1,6 +1,7 @@
 import { decode, scoreOf, type W } from "./score";
 
 export interface Weather {
+  timezone?: string;
   utc_offset_seconds: number;
   timezone_abbreviation: string;
   current: any;
@@ -18,15 +19,15 @@ export interface Hourly {
 
 const wxCache = new Map<string, { t: number; j: Weather }>();
 
-export async function fetchWeather(lat: number, lon: number): Promise<Weather> {
+export async function fetchWeather(lat: number, lon: number, options: { force?: boolean } = {}): Promise<Weather> {
   const k = lat.toFixed(2) + "," + lon.toFixed(2);
   const c = wxCache.get(k);
-  if (c && Date.now() - c.t < 600000) return c.j;
+  if (!options.force && c && Date.now() - c.t < 600000) return c.j;
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
     + `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_gusts_10m,wind_direction_10m,is_day`
     + `&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max`
     + `&past_days=60&forecast_days=14&wind_speed_unit=kmh&timezone=auto`;
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error("weather " + res.status);
   const j = (await res.json()) as Weather;
   if (!j || !j.current || !j.daily) throw new Error("weather: malformed response");
@@ -38,9 +39,12 @@ export async function fetchHourly(lat: number, lon: number, date: string): Promi
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
     + `&hourly=temperature_2m,apparent_temperature,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m,surface_pressure`
     + `&start_date=${date}&end_date=${date}&wind_speed_unit=kmh&timezone=auto`;
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error("hourly " + res.status);
   const H = (await res.json()).hourly || {};
+  if (!Array.isArray(H.time) || !H.time.length || !Array.isArray(H.weather_code) || !H.weather_code.length) {
+    throw new Error("hourly: no conditions available for this date");
+  }
   return {
     time: H.time || [], temp: H.temperature_2m || [], feels: H.apparent_temperature || [], precip: H.precipitation || [],
     code: H.weather_code || [], cloud: H.cloud_cover || [], wind: H.wind_speed_10m || [], gust: H.wind_gusts_10m || [],

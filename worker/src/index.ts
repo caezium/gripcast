@@ -5,17 +5,11 @@
 // This is a public, unauthenticated endpoint, so every input is size-capped and
 // validated/clamped before it touches storage.
 //
-// Bindings are typed `any` so this deploys with zero extra deps. For full editor
-// types: `npm i -D @cloudflare/workers-types` and set XRK_BUCKET:R2Bucket, DB:D1Database.
-interface Env {
-  XRK_BUCKET: any; // R2Bucket
-  DB: any; // D1Database
-  ALLOWED_ORIGIN?: string;
-}
+import { readLimitedBody, PayloadTooLarge } from "./body";
+import { isLapTime, MAX_CONTRIBUTION_LAPS } from "../../src/lib/contribution-data";
 
 const MAX_BODY = 12 * 1024 * 1024; // 12 MB total request
 const MAX_FILE = 8 * 1024 * 1024; // 8 MB .xrk
-const MAX_LAPS = 5000;
 
 function cors(origin: string): Record<string, string> {
   return {
@@ -38,16 +32,18 @@ function slug(s: string): string {
 }
 
 function num(v: unknown, lo: number, hi: number): number | null {
-  const n = Number(v);
-  return Number.isFinite(n) && n >= lo && n <= hi ? n : null;
+  return typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : null;
 }
 function str(v: unknown, max: number): string | null {
   return v == null ? null : String(v).slice(0, max);
 }
 
-function cleanMeta(m: any) {
-  const rawLaps = Array.isArray(m && m.laps) ? m.laps : [];
-  const laps = rawLaps.slice(0, MAX_LAPS).map(Number).filter((x: number) => Number.isFinite(x) && x > 0 && x < 100000);
+function cleanMeta(input: unknown) {
+  if (!input || typeof input !== "object") throw new Error("Invalid metadata");
+  const m: Record<string, unknown> = Object.fromEntries(Object.entries(input));
+  const rawLaps: unknown[] = Array.isArray(m.laps) ? m.laps : [];
+  if (!rawLaps.length || rawLaps.length > MAX_CONTRIBUTION_LAPS || !rawLaps.every(isLapTime)) throw new Error("Invalid lap times");
+  const laps: number[] = rawLaps;
   return {
     track: str(m && m.track, 120),
     lat: num(m && m.lat, -90, 90),
@@ -56,8 +52,8 @@ function cleanMeta(m: any) {
     handle: str(m && m.handle, 40),
     date: str(m && m.date, 40),
     time: str(m && m.time, 40),
-    nLaps: num(m && m.nLaps, 0, 1000000),
-    best: num(m && m.best, 0, 100000),
+    nLaps: laps.length,
+    best: Math.min(...laps),
     laps,
   };
 }
@@ -74,14 +70,19 @@ export default {
     const contentLength = Number(req.headers.get("content-length") || 0);
     if (contentLength && contentLength > MAX_BODY) return json({ error: "payload too large" }, 413, origin);
 
+    let fileKey: string | null = null;
+    let storing = false;
     try {
-      const form = await req.formData();
-      let meta: any = {};
-      try { meta = cleanMeta(JSON.parse((form.get("meta") as string) || "{}")); } catch { return json({ error: "bad meta" }, 400, origin); }
+      const body = await readLimitedBody(req, MAX_BODY);
+      const form = await new Response(body, { headers: { "Content-Type": req.headers.get("content-type") || "" } }).formData();
+      const rawMeta = form.get("meta");
+      if (typeof rawMeta !== "string" || rawMeta.length > 256000) return json({ error: "bad meta" }, 400, origin);
+      let meta: ReturnType<typeof cleanMeta>;
+      try { meta = cleanMeta(JSON.parse(rawMeta)); } catch { return json({ error: "bad meta" }, 400, origin); }
       const file = form.get("file");
       const id = crypto.randomUUID();
+      storing = true;
 
-      let fileKey: string | null = null;
       if (file && typeof file !== "string") {
         if (file.size > MAX_FILE) return json({ error: "file too large" }, 413, origin);
         fileKey = `xrk/${slug(meta.track || "track")}/${id}.xrk`;
@@ -114,8 +115,10 @@ export default {
         .run();
 
       return json({ ok: true, id }, 200, origin);
-    } catch (e: any) {
-      return json({ error: String((e && e.message) || e) }, 400, origin);
+    } catch (error) {
+      if (fileKey) await env.XRK_BUCKET.delete(fileKey).catch(() => {});
+      if (error instanceof PayloadTooLarge) return json({ error: "payload too large" }, 413, origin);
+      return json({ error: "Could not store contribution. Check the file and try again." }, storing ? 503 : 400, origin);
     }
   },
 };

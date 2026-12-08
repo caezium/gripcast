@@ -4,6 +4,7 @@ import { hourW, type Hourly } from "./weather";
 import { conditionFactor } from "./laptime";
 import { airDensity } from "./karting";
 import { pad } from "./util";
+import { bestSessionWindow } from "./session-window";
 
 export interface HourPt {
   h: number; temp: number; feels: number; cloud: number; precip: number; wind: number; gust: number; dir: number;
@@ -37,12 +38,10 @@ export function highlights(hours: HourPt[], nowH: number): Highlight[] {
   const now = hours.find((p) => p.h === nowH);
 
   // 1) best 2-hour grip window
-  let bi = day[0].h, bv = -1;
-  for (let i = 0; i < day.length - 1; i++) {
-    const avg = (day[i].score + day[i + 1].score) / 2;
-    if (avg > bv) { bv = avg; bi = day[i].h; }
-  }
-  out.push({ icon: "🏁", text: `Best grip ${pad(bi)}:00–${pad(bi + 2)}:00 — ${bv.toFixed(1)}/10` });
+  const window = bestSessionWindow(hours.map(p => ({ hour: p.h, score: p.score })), nowH);
+  out.push({ icon: "🏁", text: window
+    ? `Best grip ${pad(window.start)}:00–${pad(window.end)}:00 — ${window.score.toFixed(1)}/10`
+    : "No two-hour session window remains today" });
 
   // 2) rain timing
   const rainAhead = day.filter((p) => p.precip >= 0.3);

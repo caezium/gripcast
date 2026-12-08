@@ -1,0 +1,14 @@
+**
+!Dockerfile.imessage
+!imessage/
+!imessage/src/
+!imessage/src/**
+!imessage/package.json
+!imessage/bun.lock
+!src/
+!src/lib/
+!src/lib/**
+!worker/
+!worker/src/
+!worker/src/body.ts
+**/.env*

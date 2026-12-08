@@ -53,6 +53,6 @@
   {#if selI >= 0}<circle cx={x(selI)} cy={yS(scores[selI])} r="4" fill="rgb(127,176,224)" stroke="#fff" stroke-width="1.5" />{/if}
   {#each labels as l}{#if l.show}<text x={l.x} y={B + 50} text-anchor="middle" font-size="8" fill="currentColor">{l.txt}</text>{/if}{/each}
   {#each scores as _, i}
-    <rect x={x(i) - (R - L) / (2 * ((n - 1) || 1))} y={T} width={(R - L) / ((n - 1) || 1)} height={B - T + 40} fill="transparent" style="cursor:pointer" on:click={() => dispatch("select", i)} role="button" tabindex="-1" />
+    <rect x={x(i) - (R - L) / (2 * ((n - 1) || 1))} y={T} width={(R - L) / ((n - 1) || 1)} height={B - T + 40} fill="transparent" style="cursor:pointer" on:click={() => dispatch("select", i)} on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dispatch("select", i); } }} role="button" tabindex="0" aria-label={data.daily.time[i]} />
   {/each}
 </svg>

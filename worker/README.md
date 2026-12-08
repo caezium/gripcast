@@ -1,7 +1,8 @@
 # GripCast contribution Worker
 
-Receives lap-data contributions from the app and stores them for offline refitting:
-raw `.xrk` → **R2** (`gripcast-xrk`), metadata row → **D1** (`gripcast.contributions`).
+Receives lap times and session metadata from the app and stores them in **D1**
+for offline refitting. The Worker also accepts raw `.xrk` files from older clients
+and stores them in **R2** (`gripcast-xrk`).
 
 All steps below need your Cloudflare auth (`npx wrangler login`).
 
@@ -36,8 +37,8 @@ VITE_CONTRIBUTE_URL=https://gripcast-contrib.<you>.workers.dev
 SCGUARD_BYPASS=1 npm run build
 ```
 
-Until `VITE_CONTRIBUTE_URL` is set, the Contribute feature still parses files and
-shows the user their own laps — it just doesn't upload.
+With `VITE_CONTRIBUTE_URL` unset, the app submits to the same-origin
+`/api/contribute` endpoint provided by private hosting.
 
 ## Pull contributions for refitting
 

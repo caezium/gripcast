@@ -25,7 +25,9 @@
     else items = [];
   }
   function frame() {
-    const x = canvas.getContext("2d")!; x.clearRect(0, 0, w, h);
+    const x = canvas.getContext("2d");
+    if (!x) return;
+    x.clearRect(0, 0, w, h);
     if (mode === "stars") {
       for (const s of items) { s.tw += 0.03; const a = s.a * (0.55 + 0.45 * Math.sin(s.tw)); x.beginPath(); x.arc(s.x, s.y, s.r, 0, 7); x.fillStyle = `rgba(255,255,255,${a})`; x.fill(); }
     } else if (mode === "rain") {

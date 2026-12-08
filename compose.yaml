@@ -1,0 +1,36 @@
+name: gripcast
+
+services:
+  imessage:
+    image: ${GRIPCAST_IMAGE:-gripcast-imessage:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.imessage
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - ${GRIPCAST_ENV_FILE:-./imessage/.env}
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      GRIPCAST_DATABASE: /data/gripcast.sqlite
+    ports:
+      - "127.0.0.1:${GRIPCAST_PORT:-3000}:3000"
+    volumes:
+      - imessage-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  imessage-data:
