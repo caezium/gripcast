@@ -258,7 +258,7 @@
     if (perm === "default") perm = await Notification.requestPermission();
     if (perm === "granted") {
       const dl = new Date(nextGood.date + "T00:00").toLocaleDateString($lang, { weekday: "short", month: "short", day: "numeric" });
-      new Notification("GripCast — " + $app.name, { body: `${NEXTGOOD_LABEL[$lang] || NEXTGOOD_LABEL.en}: ${dl} · ${nextGood.s.toFixed(1)}/10`, icon: "./icon.svg" });
+      new Notification("GripCast — " + $app.name, { body: `${NEXTGOOD_LABEL[$lang] || NEXTGOOD_LABEL.en}: ${dl} · ${nextGood.s.toFixed(1)}/10`, icon: "./gripcast-cloud-192.png" });
       copied = true; setTimeout(() => (copied = false), 1600);
     }
   }

@@ -1,6 +1,9 @@
 import { join } from "node:path";
 
-const rootAssets = new Set(["/index.html", "/icon.svg", "/manifest.webmanifest", "/og.png", "/og.svg", "/sw.js"]);
+const rootAssets = new Set([
+  "/index.html", "/icon.svg", "/gripcast-cloud-192.png", "/gripcast-cloud-512.png",
+  "/manifest.webmanifest", "/og.png", "/og.svg", "/sw.js",
+]);
 
 export function privateHost(website: URL, root: string, api: (request: Request, client?: string) => Promise<Response>) {
   return async (request: Request, client?: string) => {
