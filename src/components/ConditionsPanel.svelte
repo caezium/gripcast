@@ -18,18 +18,22 @@
   // geometry
   const W = 600, H = 196, L = 34, R = 590, T = 18, B = 150;
   $: n = hours.length || 1;
-  const xh = (h: number) => L + (R - L) * (n > 1 ? h / (n - 1) : 0);
+  const xh = (index: number, count: number) => L + (R - L) * (count > 1 ? index / (count - 1) : 0);
   const yv = (v: number, mn: number, mx: number) => B - (B - T) * ((v - mn) / (mx - mn || 1));
   $: nowI = (() => { const k = hours.findIndex((p) => p.h === nowH); return k >= 0 ? k : Math.min(nowH, n - 1); })();
-  $: nowX = xh(nowI);
+  $: nowX = xh(nowI, n);
 
   function path(vals: number[], mn: number, mx: number) {
-    return vals.map((v, i) => `${i ? "L" : "M"}${xh(i).toFixed(1)} ${yv(v, mn, mx).toFixed(1)}`).join(" ");
+    return vals.map((v, i) => `${i ? "L" : "M"}${xh(i, n).toFixed(1)} ${yv(v, mn, mx).toFixed(1)}`).join(" ");
   }
   function area(vals: number[], mn: number, mx: number) {
-    return `M${xh(0).toFixed(1)} ${B} ` + vals.map((v, i) => `L${xh(i).toFixed(1)} ${yv(v, mn, mx).toFixed(1)}`).join(" ") + ` L${xh(n - 1).toFixed(1)} ${B} Z`;
+    return `M${xh(0, n).toFixed(1)} ${B} ` + vals.map((v, i) => `L${xh(i, n).toFixed(1)} ${yv(v, mn, mx).toFixed(1)}`).join(" ") + ` L${xh(n - 1, n).toFixed(1)} ${B} Z`;
   }
   const hourLabels = [0, 6, 12, 18, 23];
+  $: hourTicks = hourLabels.flatMap(hour => {
+    const index = hours.findIndex(point => point.h === hour);
+    return index < 0 ? [] : [{ hour, x: xh(index, n) }];
+  });
 
   // series
   $: temps = hours.map((p) => p.temp);
@@ -69,27 +73,29 @@
   <svg viewBox="0 0 {W} {H}" style="color:var(--dim)">
     <!-- now marker -->
     {#if live}<line x1={nowX} y1={T} x2={nowX} y2={B} stroke="currentColor" stroke-dasharray="2 3" opacity=".4" />{/if}
-    {#each hourLabels as h}<text x={xh(h)} y={H - 4} text-anchor="middle" font-size="9" fill="currentColor">{pad(h)}</text>{/each}
+    {#each hourTicks as { hour, x }}
+      <text {x} y={H - 4} text-anchor="middle" font-size="9" fill="currentColor">{pad(hour)}</text>
+    {/each}
 
     {#if view === "sky"}
       <path d={area(clouds, 0, 100)} fill="rgba(170,180,195,.14)" />
       <path d={path(temps, tMin - 1, tMax + 1)} fill="none" stroke="rgb(var(--accent))" stroke-width="2" />
       {#each [tMin, tMax] as tv}<text x={L - 4} y={yv(tv, tMin - 1, tMax + 1) + 3} text-anchor="end" font-size="9" fill="currentColor">{$fmt.temp(tv)}</text>{/each}
     {:else if view === "precip"}
-      {#each precs as p, i}{#if p > 0.02}<rect x={xh(i) - 4} y={yv(p, 0, pMax)} width="8" height={B - yv(p, 0, pMax)} rx="2" fill={pcol(p)} />{/if}{/each}
+      {#each precs as p, i}{#if p > 0.02}<rect x={xh(i, n) - 4} y={yv(p, 0, pMax)} width="8" height={B - yv(p, 0, pMax)} rx="2" fill={pcol(p)} />{/if}{/each}
       <text x={L - 4} y={yv(pMax, 0, pMax) + 3} text-anchor="end" font-size="9" fill="currentColor">{pMax.toFixed(1)}</text>
       <text x={L - 4} y={B} text-anchor="end" font-size="9" fill="currentColor">0</text>
     {:else if view === "wind"}
       <path d={area(winds, 0, wMax)} fill="rgba(127,176,224,.16)" />
       <path d={path(winds, 0, wMax)} fill="none" stroke="rgb(var(--accent))" stroke-width="2" />
       <path d={path(gusts, 0, wMax)} fill="none" stroke="rgba(127,176,224,.5)" stroke-width="1.2" stroke-dasharray="3 3" />
-      {#each windArrows as h}{#if hours[h]}<g transform="translate({xh(h)},{T + 4}) rotate({(hours[h].dir + 180) % 360})"><text font-size="11" text-anchor="middle" fill="currentColor">↑</text></g>{/if}{/each}
+      {#each windArrows as h}{#if hours[h]}<g transform="translate({xh(h, n)},{T + 4}) rotate({(hours[h].dir + 180) % 360})"><text font-size="11" text-anchor="middle" fill="currentColor">↑</text></g>{/if}{/each}
     {:else}
       <path d={area(scores, 0, 10)} fill="rgba(70,220,150,.1)" />
       <path d={path(scores, 0, 10)} fill="none" stroke="#46dc96" stroke-width="2" />
       {#if lMax > 0}<path d={path(laps.map((l) => (l > 0 ? l : lMin)), lMin - 0.5, lMax + 0.5)} fill="none" stroke="rgba(230,170,90,.7)" stroke-width="1.3" stroke-dasharray="2 2" />{/if}
       {#each [0, 5, 10] as g}<text x={L - 4} y={yv(g, 0, 10) + 3} text-anchor="end" font-size="9" fill="currentColor">{g}</text>{/each}
-      {#each hours as p, i}{#if i % 3 === 0}<circle cx={xh(i)} cy={yv(p.score, 0, 10)} r="2" fill={gcol(p.score)} />{/if}{/each}
+      {#each hours as p, i}{#if i % 3 === 0}<circle cx={xh(i, n)} cy={yv(p.score, 0, 10)} r="2" fill={gcol(p.score)} />{/if}{/each}
     {/if}
   </svg>
 
