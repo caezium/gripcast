@@ -8,6 +8,12 @@ Inspired by the aesthetic of Kathy Zhou's sunset predictor, rebuilt for motorspo
 
 ![score](https://img.shields.io/badge/score-0--10-blue)
 
+![GripCast showing the track-day score and current weather at South Garda Karting](docs/screenshots/track-conditions.png)
+
+| Grip and weather trends | Track search on mobile |
+| --- | --- |
+| <img src="docs/screenshots/weather-trends.png" width="560" alt="Grip, temperature, and precipitation trends for South Garda Karting"> | <img src="docs/screenshots/mobile-track-search.png" width="180" alt="Mobile track finder showing recent and featured kart circuits"> |
+
 ## Features
 
 - **Track-day score (0–10)** — blends track grip (rain/temp dominant), lap-time
