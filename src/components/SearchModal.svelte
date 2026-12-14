@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher, tick } from "svelte";
+  import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { t as trStore } from "../lib/i18n";
   import { lang } from "../lib/i18n";
   import { recentsStore, FEATURED } from "../lib/stores";
@@ -21,23 +21,45 @@
   let myLoc: { lat: number; lon: number } | null = null;
   let collapsed: Record<string, boolean> = { tracks: false, places: false };
   let trackLoading = false;
-  let deb: any, reqId = 0;
+  let debounce: ReturnType<typeof setTimeout> | undefined;
+  let reqId = 0;
   let selIdx = -1;
 
   $: if (open) reset();
-  async function reset() { q = ""; loading = false; viewMode = "list"; screen = "browse"; selIdx = -1; await tick(); inputEl?.focus(); }
+  else invalidateLookup();
+  onDestroy(invalidateLookup);
+
+  function invalidateLookup() {
+    clearTimeout(debounce);
+    debounce = undefined;
+    loading = false;
+    trackLoading = false;
+    return ++reqId;
+  }
+
+  async function reset() {
+    invalidateLookup();
+    q = ""; viewMode = "list"; screen = "browse"; selIdx = -1;
+    await tick();
+    if (open) inputEl?.focus();
+  }
 
   function onInput() {
+    const id = invalidateLookup();
     selIdx = -1;
-    clearTimeout(deb);
     const v = q.trim();
-    if (v.length < 2) { screen = "browse"; loading = false; return; }
-    deb = setTimeout(() => doSearch(v), 230);
+    if (v.length < 2) { screen = "browse"; return; }
+    tracks = []; places = []; screen = "results";
+    debounce = setTimeout(() => {
+      debounce = undefined;
+      void doSearch(v, id);
+    }, 230);
   }
-  async function doSearch(v: string) {
+  async function doSearch(v: string, id: number) {
+    if (id !== reqId) return;
     const co = parseCoords(v);
     if (co) { tracks = [{ name: `${co.lat.toFixed(4)}, ${co.lon.toFixed(4)}`, lat: co.lat, lon: co.lon, isTrack: true }]; places = []; trackLoading = false; screen = "results"; return; }
-    const id = ++reqId; loading = true; screen = "results";
+    loading = true;
     let gen: Place[] = [];
     try { gen = await photon(v, undefined, $lang); } catch {}
     if (id !== reqId) return;
@@ -48,24 +70,33 @@
     if (top) {
       let nb: Place[] = [];
       try { nb = await overpassAround(top.lat, top.lon, 40, 20); }
-      catch { try { nb = (await photon("karting", top, $lang)).map((r) => ({ ...r, isTrack: true })); } catch {} }
+      catch {
+        if (id !== reqId) return;
+        try { nb = (await photon("karting", top, $lang)).map((r) => ({ ...r, isTrack: true })); } catch {}
+      }
       if (id !== reqId) return;
       tracks = dedupe([...tracks, ...nb]).sort((a, b) => (b.kart ? 1 : 0) - (a.kart ? 1 : 0) || dist(top.lat, top.lon, a.lat, a.lon) - dist(top.lat, top.lon, b.lat, b.lon));
       trackLoading = false;
     }
   }
-  async function doGeo() {
-    if (!navigator.geolocation) return;
+  function doGeo() {
+    if (!open || !navigator.geolocation) return;
+    const id = invalidateLookup();
     navigator.geolocation.getCurrentPosition(async (p) => {
-      myLoc = { lat: p.coords.latitude, lon: p.coords.longitude };
-      screen = "nearby"; near = []; trackLoading = true;
-      try { near = (await overpassAround(myLoc.lat, myLoc.lon, 60, 30)).sort((a, b) => dist(myLoc!.lat, myLoc!.lon, a.lat, a.lon) - dist(myLoc!.lat, myLoc!.lon, b.lat, b.lon)); } catch {}
+      if (id !== reqId) return;
+      const location = { lat: p.coords.latitude, lon: p.coords.longitude };
+      myLoc = location;
+      screen = "nearby"; near = []; selIdx = -1; trackLoading = true;
+      let nearby: Place[] = [];
+      try { nearby = await overpassAround(location.lat, location.lon, 60, 30); } catch {}
+      if (id !== reqId) return;
+      near = nearby.sort((a, b) => dist(location.lat, location.lon, a.lat, a.lon) - dist(location.lat, location.lon, b.lat, b.lon));
       trackLoading = false;
     });
   }
   function choose(p: Place) { dispatch(pickMode === "compare" ? "compare" : "select", { lat: p.lat, lon: p.lon, name: p.name }); }
   function chooseMyLoc() { if (myLoc) choose({ name: tr("myLoc"), lat: myLoc.lat, lon: myLoc.lon }); }
-  function clear() { q = ""; screen = "browse"; selIdx = -1; inputEl?.focus(); }
+  function clear() { invalidateLookup(); q = ""; screen = "browse"; selIdx = -1; inputEl?.focus(); }
   export function triggerGeo() { doGeo(); }
 
   // flat list for keyboard nav
@@ -130,7 +161,7 @@
               <button type="button" class="secthead" class:collapsed={collapsed.places} on:click={() => (collapsed.places = !collapsed.places)}  ><span class="tw">▾</span>{tr("places")}<span class="cnt">{places.length}</span></button>
               {#if !collapsed.places}<div class="sect">{#each places as r}<button type="button" class="row" on:click={() => choose(r)}  ><span class="ic">◷</span><span class="nm">{r.name}</span>{#if r.sub}<span class="sub">{r.sub}</span>{/if}</button>{/each}</div>{/if}
             {/if}
-            {#if !tracks.length && !places.length && !trackLoading}<div class="empty">{tr("noMatch")}</div>{/if}
+            {#if !tracks.length && !places.length && !debounce && !loading && !trackLoading}<div class="empty">{tr("noMatch")}</div>{/if}
           {/if}
         </div>
       {/if}
