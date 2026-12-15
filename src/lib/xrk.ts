@@ -1,3 +1,5 @@
+import { fastestFlyingLap } from "./contribution-data";
+
 // Minimal client-side AiM .xrk decoder — ported faithfully from tools/01_extract_laps.py.
 // Chunks are framed as bytes 0x3c 0x68 ("<h") + a 3-byte tag, a 12-byte header, then
 // `size` bytes of payload (size = uint32 LE at header+6, payload at header+12).
@@ -66,8 +68,5 @@ export function parseXrk(ab: ArrayBuffer): XrkParse {
     const s = Math.round(ms) / 1000;
     if (s > 0) laps.push(Math.round(s * 1000) / 1000);
   }
-  // a kart flying lap is realistically 15–180 s; ignore out/in-laps & garbage for "best"
-  const flying = laps.filter((x) => x >= 15 && x <= 180);
-  const best = flying.length ? Math.min(...flying) : null;
-  return { date, time, laps, best };
+  return { date, time, laps, best: fastestFlyingLap(laps) };
 }

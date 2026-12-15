@@ -28,3 +28,62 @@ test("private uploads store validated lap data once and reject foreign origins a
     db.close();
   }
 });
+
+test("saved forecasts keep the original estimate and match only one valid session", async () => {
+  const db = new Database(":memory:");
+  try {
+    const origin = "http://127.0.0.1:4561";
+    const handle = privateContributions(db, origin);
+    const id = crypto.randomUUID();
+    const date = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+    const forecast = { id, track: "Test track", lat: 50, lon: 1.2, klass: "IAME X30 Senior",
+      date, hour: 12, timezone: "Europe/London", predicted: 48.2 };
+    const endpoint = origin + "/api/lap-forecasts";
+    const save = (body = forecast, source = origin) =>
+      handle(new Request(endpoint, { method: "POST", headers: { Origin: source, "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+    const list = (lat = 50, source?: string) =>
+      handle(new Request(endpoint + "?lat=" + lat + "&lon=1.2", { headers: source ? { Origin: source } : undefined }));
+    const meta = {
+      track: forecast.track, lat: forecast.lat, lon: forecast.lon, klass: forecast.klass,
+      date: "", time: "", laps: [3, 190, 51.8, 49.37, 50.1],
+    };
+    const upload = (uploadId: string, data = meta, match?: string) => {
+      const body = new FormData();
+      body.set("id", uploadId);
+      body.set("meta", JSON.stringify(data));
+      if (match) body.set("forecastId", match);
+      return handle(new Request(origin + "/api/contribute", { method: "POST", headers: { Origin: origin }, body }));
+    };
+
+    expect((await save(forecast, "https://other.test")).status).toBe(403);
+    expect((await list(50, "https://other.test")).status).toBe(403);
+    expect((await save({ ...forecast, date: "2000-01-01" })).status).toBe(400);
+    expect((await save({ ...forecast, date: "2050-02-30" })).status).toBe(400);
+    const savedResponse = await save();
+    expect(savedResponse.status).toBe(201);
+    const { forecast: snapshot } = await savedResponse.json();
+    expect(snapshot).toEqual({ ...forecast, capturedAt: expect.any(String), actual: null });
+    expect((await save()).status).toBe(200);
+    expect((await save({ ...forecast, predicted: 49 })).status).toBe(409);
+    expect(await (await list(52)).json()).toEqual({ forecasts: [] });
+
+    const uploadId = crypto.randomUUID();
+    expect((await upload(uploadId, { ...meta, lat: 50.1 }, id)).status).toBe(400);
+    expect((await upload(uploadId, { ...meta, klass: "Rental" }, id)).status).toBe(400);
+    expect((await upload(uploadId, { ...meta, laps: [3, 190] }, id)).status).toBe(400);
+    expect(db.query("SELECT id FROM lap_contributions").all()).toEqual([]);
+    const uploaded = await upload(uploadId, meta, id);
+    expect(uploaded.status).toBe(201);
+    const result = { ok: true, id: uploadId, comparison: { ...snapshot, actual: 49.37 } };
+    expect(await uploaded.json()).toEqual(result);
+    const retried = await upload(uploadId, meta, id);
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual(result);
+    expect((await upload(uploadId)).status).toBe(409);
+    expect((await upload(crypto.randomUUID(), meta, id)).status).toBe(409);
+    expect(await (await list(50.0001)).json()).toEqual({ forecasts: [result.comparison] });
+    expect(db.query("SELECT id FROM lap_contributions").all()).toEqual([{ id: uploadId }]);
+  } finally {
+    db.close();
+  }
+});

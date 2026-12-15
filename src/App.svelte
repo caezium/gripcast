@@ -22,6 +22,9 @@
   import TrendsGraph from "./components/TrendsGraph.svelte";
   import RainTimeline from "./components/RainTimeline.svelte";
   import Contribute from "./components/Contribute.svelte";
+  import { loadLapForecasts, saveLapForecast } from "./lib/contribute";
+  import { isLapTime } from "./lib/contribution-data";
+  import { forecastLabel, forecastSlot, lapDifference, type LapForecastInput, type SavedLapForecast } from "./lib/lap-forecast";
   import MessageSignup from "./components/MessageSignup.svelte";
 
   $: tr = $trStore;
@@ -29,6 +32,12 @@
 
   let searchOpen = false, quickOpen = false, detailsOpen = false, langOpen = false, timelineOpen = false, graphOpen = false;
   let contribOpen = false;
+  let requestedForecastId = "";
+  function openContribution(forecastId = "") {
+    quickOpen = false;
+    requestedForecastId = forecastId;
+    contribOpen = true;
+  }
   let messageOpen = false, pickingMessageTrack = false;
   let messageComp: MessageSignup;
   let quickPos = { left: 0, top: 0 }, detailsPos = { left: 0, top: 0 }, langPos = { left: 0, top: 0 };
@@ -143,6 +152,61 @@
   $: baseSrcTag = baseInfo.src === "personal" ? "★ from your laps" : baseInfo.src === "length" && $app.trackLengthM ? `≈ ${$app.trackLengthM} m` : baseInfo.src === "set" ? "set" : "";
   $: lapL = LAP_LABEL[$lang] || LAP_LABEL.en;
   function scoreClick() { if (!$view) { openSearch(); return; } lapMode = !lapMode; localStorage.setItem("gc_lapmode", lapMode ? "1" : "0"); }
+
+  let forecasts: SavedLapForecast[] | null = null;
+  let forecastMessage = "";
+  let savingForecast = false;
+  let pendingForecast: { id: string; payload: string } | undefined;
+  let forecastQuery = "";
+  let forecastLoad = 0;
+  $: forecastQuery = $app.lat !== null && $app.lon !== null
+    ? new URLSearchParams({ lat: String($app.lat), lon: String($app.lon) }).toString() : "";
+  $: void refreshForecasts(forecastQuery);
+
+  async function refreshForecasts(query: string) {
+    const current = ++forecastLoad;
+    forecasts = null;
+    forecastMessage = "";
+    pendingForecast = undefined;
+    if (!query) return;
+    const result = await loadLapForecasts(query);
+    if (current === forecastLoad) forecasts = result;
+  }
+
+  $: currentTrackTime = $view && timeStr !== "--:--" ? trackNow($app.tzOffset) : null;
+  $: forecastDraft = $view && currentTrackTime && lap && isLapTime(lap.sec)
+    && $app.lat !== null && $app.lon !== null && $app.data?.timezone
+    ? {
+        track: $app.name, lat: $app.lat, lon: $app.lon, klass: KART_CLASS,
+        date: $view.live ? currentTrackTime.dateISO : $view.selDate,
+        hour: $view.live ? currentTrackTime.h : $view.selHour,
+        timezone: $app.data.timezone, predicted: Math.round(lap.sec * 10) / 10,
+      } satisfies LapForecastInput
+    : null;
+  $: canSaveForecast = !!(forecastDraft && currentTrackTime
+    && forecastSlot(forecastDraft.date, forecastDraft.hour) >= forecastSlot(currentTrackTime.dateISO, currentTrackTime.h));
+
+  async function saveForecast(data: LapForecastInput) {
+    if (savingForecast || forecasts === null || !canSaveForecast) return;
+    const query = forecastQuery;
+    const current = forecastLoad;
+    const payload = JSON.stringify(data);
+    if (pendingForecast?.payload !== payload) pendingForecast = { id: crypto.randomUUID(), payload };
+    forecastMessage = "";
+    savingForecast = true;
+    const result = await saveLapForecast(data, pendingForecast.id);
+    savingForecast = false;
+    if (query !== forecastQuery || forecasts === null) return;
+    if (current !== forecastLoad) { void refreshForecasts(query); return; }
+    if ("error" in result) { forecastMessage = result.error; return; }
+    pendingForecast = undefined;
+    forecasts = [result.forecast, ...forecasts.filter((forecast) => forecast.id !== result.forecast.id)];
+    forecastMessage = `Saved ${forecastLabel(result.forecast)}.`;
+  }
+
+  function updateComparison(comparison: SavedLapForecast) {
+    if (forecasts) forecasts = forecasts.map((forecast) => forecast.id === comparison.id ? comparison : forecast);
+  }
 
   // ---- conditions dashboard (Apple-Weather-inspired) ----
   let showSidebar = localStorage.getItem("gc_layout") === "twopane";
@@ -351,6 +415,18 @@
           <button type="button" class="modetog" on:click={() => (myLapsOpen = true)}   >📊 example laps</button>
         {/if}
       </div>
+      {#if lapMode && forecasts !== null && forecastDraft}
+        <div class="forecast-capture">
+          {#if canSaveForecast}
+            <button type="button" class="forecast-action" disabled={savingForecast}
+              aria-describedby="forecast-slot" on:click={() => forecastDraft && saveForecast(forecastDraft)}>
+              {savingForecast ? "Saving…" : "Save forecast"}
+            </button>
+            <span class="forecast-caption" id="forecast-slot">{forecastLabel(forecastDraft)} · track time</span>
+          {/if}
+          <span class="forecast-caption" role="status">{forecastMessage}</span>
+        </div>
+      {/if}
       <div class="stats">
         <span><span class="lab">{$view.live ? tr("nowLbl") : pad($app.selHour) + ":00"}</span> <b>{$fmt.temp($view.w.feels)}</b></span>
         <button type="button" class="det" bind:this={condDetEl} on:click={toggleDetails}  ><b>{$view.score.label}</b></button>
@@ -371,6 +447,29 @@
 {#if $view}
   <section class="dashwrap">
     <Dashboard hours={dashHours} nowH={nowHour} live={$view.live} {hl} {sun} place={$app.name} />
+    {#if forecasts?.length}
+      <section class="forecast-history" aria-labelledby="forecast-history-title">
+        <h2 id="forecast-history-title">Saved lap forecasts</h2>
+        <ul>
+          {#each forecasts as forecast (forecast.id)}
+            <li>
+              <div>
+                <strong>{forecastLabel(forecast)} · track time</strong>
+                <span>Estimate {fmtLap(forecast.predicted)}{#if forecast.actual !== null} · Best lap {fmtLap(forecast.actual)}{/if}</span>
+                <span class="forecast-caption">
+                  Saved {new Date(forecast.capturedAt).toLocaleString($lang)}
+                </span>
+              </div>
+              {#if forecast.actual !== null}
+                <strong class="forecast-result">{lapDifference(forecast.predicted, forecast.actual)}</strong>
+              {:else}
+                <button type="button" class="forecast-action" on:click={() => openContribution(forecast.id)}>Compare laps</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
   </section>
 {/if}
 </div>
@@ -386,7 +485,7 @@
     <button type="button" class="row" on:click={geoFromQuick}  ><span class="ic">◎</span><span class="nm">{tr("nearMe")}</span></button>
     {#if $app.lat != null}<button type="button" class="row" on:click={shareLink}   ><span class="ic">🔗</span><span class="nm">{SHARE_LABEL[$lang] || SHARE_LABEL.en}</span></button>{/if}
     {#if $app.data}<button type="button" class="row" on:click={openCompare}   ><span class="ic">⇄</span><span class="nm">{COMPARE_LABEL[$lang] || COMPARE_LABEL.en}</span></button>{/if}
-    <button type="button" class="row" on:click={() => { quickOpen = false; contribOpen = true; }}  ><span class="ic">📤</span><span class="nm">contribute laps</span></button>
+    <button type="button" class="row" on:click={() => openContribution()}  ><span class="ic">📤</span><span class="nm">contribute laps</span></button>
     {#if $recentsStore.length}<div class="head">{tr("recent")}</div>{#each $recentsStore as r}<button type="button" class="row" on:click={() => pick(r)}  ><span class="ic">◷</span><span class="nm">{r.name}</span></button>{/each}{/if}
     <div class="head">{tr("featured")}</div>{#each FEATURED.slice(0, 5) as f}<button type="button" class="row" on:click={() => pick(f)}  ><span class="ic">🏁</span><span class="nm">{f.name}</span><span class="sub">{f.sub}</span></button>{/each}
   </div>
@@ -493,7 +592,34 @@
 {#if copied}<div class="toast">{COPIED_LABEL[$lang] || COPIED_LABEL.en}</div>{/if}
 
 <SearchModal bind:this={searchComp} open={searchOpen} pickMode={searchMode} on:select={onSelect} on:compare={onCompare} on:close={() => { searchOpen = false; searchMode = "select"; if (pickingMessageTrack) { pickingMessageTrack = false; messageOpen = true; } }} />
-<Contribute open={contribOpen} on:close={() => (contribOpen = false)} />
+<Contribute open={contribOpen} forecasts={forecasts ?? []} {requestedForecastId}
+  on:close={() => (contribOpen = false)} on:compared={(event) => updateComparison(event.detail)} />
 <MessageSignup bind:this={messageComp} open={messageOpen}
   currentTrack={$app.lat != null && $app.lon != null ? { name: $app.name, lat: $app.lat, lon: $app.lon, timezone: $app.data?.timezone || "" } : null}
   on:close={() => (messageOpen = false)} on:track={() => { messageOpen = false; pickingMessageTrack = true; searchMode = "select"; openSearch(); }} />
+
+<style>
+  .forecast-action {
+    min-height: 48px; padding: 0 14px; border: 1px solid var(--panelBorder);
+    border-radius: 10px; background: var(--panel); color: var(--ink);
+    font-family: var(--mono); font-size: 13px; cursor: pointer;
+  }
+  .forecast-action:hover { border-color: currentColor; }
+  .forecast-action:disabled { opacity: .6; cursor: default; }
+  .forecast-caption { font: 12px var(--mono); color: var(--dim); }
+  .forecast-capture { position: relative; display: grid; justify-items: center; gap: 5px; }
+  .forecast-caption:empty { position: absolute; }
+  .forecast-history {
+    margin-top: 14px; padding: 16px; border: 1px solid var(--panelBorder);
+    border-radius: 16px; background: var(--panel); color: var(--ink);
+  }
+  .forecast-history h2 { margin: 0 0 12px; font: 600 14px var(--mono); }
+  .forecast-history ul { display: grid; margin: 0; padding: 0; list-style: none; }
+  .forecast-history li {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 0; border-top: 1px solid var(--panelBorder);
+  }
+  .forecast-history li:last-child { padding-bottom: 0; }
+  .forecast-history li div { display: grid; gap: 5px; font-size: 13px; }
+  .forecast-result { font: 600 13px var(--mono); }
+</style>

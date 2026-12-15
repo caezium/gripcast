@@ -5,14 +5,17 @@
   import { app } from "../lib/stores";
   import { parseXrk, type XrkParse } from "../lib/xrk";
   import { CONTRIBUTION_ENDPOINT, uploadContribution } from "../lib/contribute";
-  import { isLapTime, MAX_CONTRIBUTION_LAPS, type ContribMeta } from "../lib/contribution-data";
-  import { fmtLap } from "../lib/laptime";
+  import { fastestFlyingLap, isLapTime, MAX_CONTRIBUTION_LAPS, type ContribMeta } from "../lib/contribution-data";
+  import { fmtLap, KART_CLASS } from "../lib/laptime";
+  import { forecastLabel, lapDifference, type SavedLapForecast } from "../lib/lap-forecast";
 
   export let open = false;
-  const dispatch = createEventDispatcher();
+  export let forecasts: SavedLapForecast[] = [];
+  export let requestedForecastId = "";
+  const dispatch = createEventDispatcher<{ close: void; compared: SavedLapForecast }>();
 
   const CLASSES = [
-    "IAME X30 Senior", "IAME X30 Junior", "Rotax Senior", "Rotax Junior", "Rotax DD2",
+    KART_CLASS, "IAME X30 Junior", "Rotax Senior", "Rotax Junior", "Rotax DD2",
     "KA100", "OK", "OK-Junior", "Briggs LO206", "Other",
   ];
 
@@ -27,11 +30,21 @@
   let revision = 0;
   let submission: { id: string; payload: string } | undefined;
 
+  let forecastId = "";
+  let comparison: SavedLapForecast | undefined;
   let prevOpen = false;
-  $: { if (open && !prevOpen) reset(); prevOpen = open; }
+  $: {
+    if (open && !prevOpen) {
+      reset();
+      const selected = forecasts.find((forecast) => forecast.id === requestedForecastId);
+      if (selected) { klass = selected.klass; forecastId = selected.id; }
+    }
+    prevOpen = open;
+  }
+  $: availableForecasts = forecasts.filter((forecast) => forecast.actual === null && forecast.klass === klass);
   function reset() {
     revision++;
-    submission = undefined;
+    submission = undefined; forecastId = ""; comparison = undefined;
     fileName = ""; parsed = null; pasteVal = ""; status = "idle"; errMsg = ""; dragOver = false;
   }
   function close() { dispatch("close"); }
@@ -85,8 +98,7 @@
       preview({ date: "", time: "", laps, best: null });
       return;
     }
-    const flying = laps.filter((x) => x >= 15 && x <= 180);
-    preview({ date: "", time: "", laps, best: Math.min(...(flying.length ? flying : laps)) });
+    preview({ date: "", time: "", laps, best: fastestFlyingLap(laps) ?? Math.min(...laps) });
   }
 
   async function submit() {
@@ -99,14 +111,16 @@
       klass, date: parsed.date.slice(0, 40), time: parsed.time.slice(0, 40),
       laps: parsed.laps,
     };
-    const payload = JSON.stringify(meta);
+    const selected = availableForecasts.find((forecast) => forecast.id === forecastId);
+    const payload = JSON.stringify({ meta, forecastId: selected?.id });
     if (submission?.payload !== payload) submission = { id: crypto.randomUUID(), payload };
     const current = revision;
     status = "sending"; errMsg = "";
-    const error = await uploadContribution(meta, submission.id);
+    const result = await uploadContribution(meta, submission.id, selected?.id);
+    if (!("error" in result) && result.comparison) dispatch("compared", result.comparison);
     if (current !== revision) return;
-    if (error) showError(error);
-    else status = "done";
+    if ("error" in result) showError(result.error);
+    else { comparison = result.comparison; status = "done"; }
   }
 
   $: best = parsed ? parsed.best : null;
@@ -134,6 +148,12 @@
             <div class="cstat"><span class="cnum">{lapCount}</span><span class="clab">laps</span></div>
             {#if parsed.date}<div class="cstat"><span class="cnum">{parsed.date}</span><span class="clab">session</span></div>{/if}
           </div>
+        {/if}
+        {#if comparison && comparison.actual !== null}
+          <p class="comparison" role="status">
+            Estimate {fmtLap(comparison.predicted)} · Best lap {fmtLap(comparison.actual)}
+            <strong>{lapDifference(comparison.predicted, comparison.actual)}</strong>
+          </p>
         {/if}
         <button class="cbtn" on:click={close}>Done</button>
         <button class="clink" on:click={reset}>Add another</button>
@@ -179,8 +199,22 @@
 
         <label class="cf">
           <span>class</span>
-          <select name="class" bind:value={klass} disabled={status === "sending"}>{#each CLASSES as c}<option value={c}>{c}</option>{/each}</select>
+          <select name="class" bind:value={klass} on:change={() => (forecastId = "")} disabled={status === "sending"}>{#each CLASSES as c}<option value={c}>{c}</option>{/each}</select>
         </label>
+
+        {#if availableForecasts.length}
+          <label class="cf">
+            <span>Saved forecast (optional)</span>
+            <select name="forecastId" bind:value={forecastId} disabled={status === "sending"}>
+              <option value="">Upload laps only</option>
+              {#each availableForecasts as forecast (forecast.id)}
+                <option value={forecast.id}>
+                  {forecastLabel(forecast)} · {fmtLap(forecast.predicted)} · saved {new Date(forecast.capturedAt).toLocaleString()}
+                </option>
+              {/each}
+            </select>
+          </label>
+        {/if}
 
         {#if errMsg}<div class="cerr" role="alert">{errMsg}</div>{/if}
 
@@ -210,6 +244,9 @@
   .cx { background: none; border: 0; color: rgba(255, 255, 255, 0.6); font-size: 16px; cursor: pointer; }
   .cbody, .cdone { padding: 4px 18px 18px; display: flex; flex-direction: column; gap: 12px; }
   .cdone { align-items: center; text-align: center; padding-top: 18px; gap: 14px; }
+  .comparison { margin: 0; line-height: 1.5; }
+  .comparison strong { display: block; }
+  select[name="forecastId"] { width: 100%; min-height: 48px; font-size: 1rem; }
   .cbig { font-size: 16px; font-weight: 600; line-height: 1.4; }
 
   .cdrop {
