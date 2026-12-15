@@ -16,6 +16,7 @@ export interface SavedLapForecast extends LapForecastInput {
   id: string;
   capturedAt: string;
   actual: number | null;
+  contributionId: string | null;
 }
 
 export function forecastSlot(date: string, hour: number): string {

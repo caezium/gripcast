@@ -43,6 +43,8 @@ test("saved forecasts keep the original estimate and match only one valid sessio
       handle(new Request(endpoint, { method: "POST", headers: { Origin: source, "Content-Type": "application/json" }, body: JSON.stringify(body) }));
     const list = (lat = 50, source?: string) =>
       handle(new Request(endpoint + "?lat=" + lat + "&lon=1.2", { headers: source ? { Origin: source } : undefined }));
+    const undo = (uploadId: string, source = origin) =>
+      handle(new Request(`${endpoint}/${id}/comparison/${uploadId}`, { method: "DELETE", headers: { Origin: source } }));
     const meta = {
       track: forecast.track, lat: forecast.lat, lon: forecast.lon, klass: forecast.klass,
       date: "", time: "", laps: [3, 190, 51.8, 49.37, 50.1],
@@ -62,7 +64,7 @@ test("saved forecasts keep the original estimate and match only one valid sessio
     const savedResponse = await save();
     expect(savedResponse.status).toBe(201);
     const { forecast: snapshot } = await savedResponse.json();
-    expect(snapshot).toEqual({ ...forecast, capturedAt: expect.any(String), actual: null });
+    expect(snapshot).toEqual({ ...forecast, capturedAt: expect.any(String), actual: null, contributionId: null });
     expect((await save()).status).toBe(200);
     expect((await save({ ...forecast, predicted: 49 })).status).toBe(409);
     expect(await (await list(52)).json()).toEqual({ forecasts: [] });
@@ -74,7 +76,7 @@ test("saved forecasts keep the original estimate and match only one valid sessio
     expect(db.query("SELECT id FROM lap_contributions").all()).toEqual([]);
     const uploaded = await upload(uploadId, meta, id);
     expect(uploaded.status).toBe(201);
-    const result = { ok: true, id: uploadId, comparison: { ...snapshot, actual: 49.37 } };
+    const result = { ok: true, id: uploadId, comparison: { ...snapshot, actual: 49.37, contributionId: uploadId } };
     expect(await uploaded.json()).toEqual(result);
     const retried = await upload(uploadId, meta, id);
     expect(retried.status).toBe(200);
@@ -83,6 +85,28 @@ test("saved forecasts keep the original estimate and match only one valid sessio
     expect((await upload(crypto.randomUUID(), meta, id)).status).toBe(409);
     expect(await (await list(50.0001)).json()).toEqual({ forecasts: [result.comparison] });
     expect(db.query("SELECT id FROM lap_contributions").all()).toEqual([{ id: uploadId }]);
+
+    expect((await undo(uploadId, "https://other.test")).status).toBe(403);
+    expect((await undo(crypto.randomUUID())).status).toBe(409);
+    expect(await (await list()).json()).toEqual({ forecasts: [result.comparison] });
+    const undone = await undo(uploadId);
+    expect(undone.status).toBe(200);
+    expect(await undone.json()).toEqual({ forecast: snapshot });
+    expect((await undo(uploadId)).status).toBe(200);
+    expect(await (await list()).json()).toEqual({ forecasts: [snapshot] });
+    expect(db.query("SELECT id, metadata FROM lap_contributions").all()).toEqual([{ id: uploadId, metadata: JSON.stringify(meta) }]);
+    expect((await upload(uploadId, meta, id)).status).toBe(409);
+
+    const replacementId = crypto.randomUUID();
+    const replacement = {
+      ...snapshot, contributionId: replacementId, actual: 48.9,
+    };
+    expect((await upload(replacementId, { ...meta, laps: [48.9, 50] }, id)).status).toBe(201);
+    const stale = await undo(uploadId);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ forecast: replacement });
+    expect(await (await list()).json()).toEqual({ forecasts: [replacement] });
+    expect(db.query("SELECT count(*) AS total FROM lap_contributions").get()).toEqual({ total: 2 });
   } finally {
     db.close();
   }

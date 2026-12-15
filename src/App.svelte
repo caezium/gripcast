@@ -22,7 +22,7 @@
   import TrendsGraph from "./components/TrendsGraph.svelte";
   import RainTimeline from "./components/RainTimeline.svelte";
   import Contribute from "./components/Contribute.svelte";
-  import { loadLapForecasts, saveLapForecast } from "./lib/contribute";
+  import { loadLapForecasts, saveLapForecast, undoLapComparison } from "./lib/contribute";
   import { isLapTime } from "./lib/contribution-data";
   import { forecastLabel, forecastSlot, lapDifference, type LapForecastInput, type SavedLapForecast } from "./lib/lap-forecast";
   import MessageSignup from "./components/MessageSignup.svelte";
@@ -155,6 +155,8 @@
 
   let forecasts: SavedLapForecast[] | null = null;
   let forecastMessage = "";
+  let comparisonMessage = "";
+  let undoingForecastId: string | null = null;
   let savingForecast = false;
   let pendingForecast: { id: string; payload: string } | undefined;
   let forecastQuery = "";
@@ -167,6 +169,7 @@
     const current = ++forecastLoad;
     forecasts = null;
     forecastMessage = "";
+    comparisonMessage = "";
     pendingForecast = undefined;
     if (!query) return;
     const result = await loadLapForecasts(query);
@@ -206,6 +209,25 @@
 
   function updateComparison(comparison: SavedLapForecast) {
     if (forecasts) forecasts = forecasts.map((forecast) => forecast.id === comparison.id ? comparison : forecast);
+  }
+
+  async function actOnForecast(forecast: SavedLapForecast) {
+    if (!forecast.contributionId) {
+      comparisonMessage = "";
+      openContribution(forecast.id);
+      return;
+    }
+    if (undoingForecastId) return;
+    undoingForecastId = forecast.id;
+    comparisonMessage = "";
+    const query = forecastQuery;
+    const current = forecastLoad;
+    const result = await undoLapComparison(forecast.id, forecast.contributionId);
+    undoingForecastId = null;
+    if (query !== forecastQuery) return;
+    if (current !== forecastLoad) { void refreshForecasts(query); return; }
+    if (result.forecast) updateComparison(result.forecast);
+    comparisonMessage = result.error ?? "Comparison undone. You can choose another session.";
   }
 
   // ---- conditions dashboard (Apple-Weather-inspired) ----
@@ -450,21 +472,26 @@
     {#if forecasts?.length}
       <section class="forecast-history" aria-labelledby="forecast-history-title">
         <h2 id="forecast-history-title">Saved lap forecasts</h2>
+        <p class="forecast-history-status" role="status">{comparisonMessage}</p>
         <ul>
           {#each forecasts as forecast (forecast.id)}
             <li>
               <div>
                 <strong>{forecastLabel(forecast)} · track time</strong>
-                <span>Estimate {fmtLap(forecast.predicted)}{#if forecast.actual !== null} · Best lap {fmtLap(forecast.actual)}{/if}</span>
+                <span>Estimate {fmtLap(forecast.predicted)}{#if forecast.actual !== null}{` · Best lap ${fmtLap(forecast.actual)}`}{/if}</span>
                 <span class="forecast-caption">
                   Saved {new Date(forecast.capturedAt).toLocaleString($lang)}
                 </span>
               </div>
-              {#if forecast.actual !== null}
-                <strong class="forecast-result">{lapDifference(forecast.predicted, forecast.actual)}</strong>
-              {:else}
-                <button type="button" class="forecast-action" on:click={() => openContribution(forecast.id)}>Compare laps</button>
-              {/if}
+              <div class="forecast-row-action">
+                {#if forecast.actual !== null}
+                  <strong class="forecast-result">{lapDifference(forecast.predicted, forecast.actual)}</strong>
+                {/if}
+                <button type="button" class="forecast-action" aria-disabled={!!forecast.contributionId && !!undoingForecastId}
+                  on:click={() => actOnForecast(forecast)}>
+                  {undoingForecastId === forecast.id ? "Undoing…" : forecast.contributionId ? "Undo comparison" : "Compare laps"}
+                </button>
+              </div>
             </li>
           {/each}
         </ul>
@@ -605,7 +632,7 @@
     font-family: var(--mono); font-size: 13px; cursor: pointer;
   }
   .forecast-action:hover { border-color: currentColor; }
-  .forecast-action:disabled { opacity: .6; cursor: default; }
+  .forecast-action:disabled, .forecast-action[aria-disabled="true"] { opacity: .6; cursor: default; }
   .forecast-caption { font: 12px var(--mono); color: var(--dim); }
   .forecast-capture { position: relative; display: grid; justify-items: center; gap: 5px; }
   .forecast-caption:empty { position: absolute; }
@@ -614,6 +641,8 @@
     border-radius: 16px; background: var(--panel); color: var(--ink);
   }
   .forecast-history h2 { margin: 0 0 12px; font: 600 14px var(--mono); }
+  .forecast-history-status { margin: 0 0 12px; font-size: 13px; }
+  .forecast-history-status:empty { position: absolute; margin: 0; }
   .forecast-history ul { display: grid; margin: 0; padding: 0; list-style: none; }
   .forecast-history li {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
@@ -621,5 +650,6 @@
   }
   .forecast-history li:last-child { padding-bottom: 0; }
   .forecast-history li div { display: grid; gap: 5px; font-size: 13px; }
+  .forecast-row-action { justify-items: start; }
   .forecast-result { font: 600 13px var(--mono); }
 </style>

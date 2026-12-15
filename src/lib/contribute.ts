@@ -30,6 +30,18 @@ export async function saveLapForecast(data: LapForecastInput, id: string): Promi
   return { error: "Couldn't save this forecast. Try again." };
 }
 
+export async function undoLapComparison(id: string, contributionId: string): Promise<{ forecast?: SavedLapForecast; error?: string }> {
+  try {
+    const path = `${FORECAST_ENDPOINT}/${encodeURIComponent(id)}/comparison/${encodeURIComponent(contributionId)}`;
+    const response = await fetch(path, { method: "DELETE", signal: AbortSignal.timeout(15000) });
+    const result: { forecast?: SavedLapForecast; error?: string } = await response.json();
+    const forecast = result.forecast?.id === id ? result.forecast : undefined;
+    if (response.ok && forecast?.contributionId === null) return { forecast };
+    if (typeof result.error === "string") return { error: result.error, forecast };
+  } catch { /* The original comparison stays visible for retry. */ }
+  return { error: "Couldn't undo this comparison. Try again." };
+}
+
 export async function uploadContribution(meta: ContribMeta, id: string, forecastId?: string): Promise<{ comparison?: SavedLapForecast } | { error: string }> {
   const body = new FormData();
   body.set("id", id);

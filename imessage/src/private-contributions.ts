@@ -63,7 +63,7 @@ export function privateContributions(db: Database, origin: string) {
   )`);
   const insert = db.query("INSERT INTO lap_contributions (id, metadata, created_at) VALUES (?, ?, ?)");
   const lookup = db.query<{ metadata: string }, [string]>("SELECT metadata FROM lap_contributions WHERE id = ?");
-  const columns = "id, track, lat, lon, klass, date, hour, timezone, predicted, capturedAt, actual";
+  const columns = "id, track, lat, lon, klass, date, hour, timezone, predicted, capturedAt, actual, contributionId";
   const forecastById = db.query<SavedLapForecast, [string]>(`SELECT ${columns} FROM lap_forecasts WHERE id = ?`);
   const forecastByUpload = db.query<SavedLapForecast, [string]>(`SELECT ${columns} FROM lap_forecasts WHERE contributionId = ?`);
   const listForecasts = db.query<SavedLapForecast, [number, number, number]>(`
@@ -74,6 +74,19 @@ export function privateContributions(db: Database, origin: string) {
     (id, track, lat, lon, klass, date, hour, timezone, predicted, capturedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const linkForecast = db.query("UPDATE lap_forecasts SET contributionId = ?, actual = ? WHERE id = ?");
+  const unlinkForecast = db.query<SavedLapForecast, [string, string]>(`
+    UPDATE lap_forecasts SET contributionId = NULL, actual = NULL WHERE id = ? AND contributionId = ?
+    RETURNING ${columns}
+  `);
+
+  const undoComparison = db.transaction((id: string, contributionId: string) => {
+    const undone = unlinkForecast.get(id, contributionId);
+    if (undone) return json({ forecast: undone }, 200);
+    const forecast = forecastById.get(id);
+    if (!forecast) return json({ error: "That saved forecast is unavailable." }, 404);
+    if (forecast.contributionId === null) return json({ forecast }, 200);
+    return json({ error: "This comparison changed. Showing the latest session.", forecast }, 409);
+  });
 
   const saveForecast = db.transaction((data: LapForecastInput & { id: string }) => {
     const existing = forecastById.get(data.id);
@@ -92,10 +105,16 @@ export function privateContributions(db: Database, origin: string) {
     }
     const capturedAt = now.toISOString();
     insertForecast.run(data.id, data.track, data.lat, data.lon, data.klass, data.date, data.hour, data.timezone, data.predicted, capturedAt);
-    return json({ forecast: { ...data, capturedAt, actual: null } }, 201);
+    return json({ forecast: { ...data, capturedAt, actual: null, contributionId: null } }, 201);
   });
 
   async function forecasts(request: Request, url: URL) {
+    if (url.pathname !== "/api/lap-forecasts") {
+      const match = url.pathname.match(/^\/api\/lap-forecasts\/([^/]+)\/comparison\/([^/]+)$/);
+      if (!match || !uuid.test(match[1]) || !uuid.test(match[2])) return json({ error: "Comparison not found." }, 404);
+      if (request.method !== "DELETE") return json({ error: "Use DELETE to undo a comparison." }, 405);
+      return undoComparison.immediate(match[1].toLowerCase(), match[2].toLowerCase());
+    }
     if (request.method === "GET") {
       const lat = Number(url.searchParams.get("lat")?.trim() || NaN), lon = Number(url.searchParams.get("lon")?.trim() || NaN);
       if (!coordinate(lat, 90) || !coordinate(lon, 180)) return json({ error: "Choose a track first." }, 400);
@@ -137,7 +156,7 @@ export function privateContributions(db: Database, origin: string) {
       }
       const actual = fastestFlyingLap(data.laps);
       if (actual === null) return json({ error: "A comparison needs a lap between 15 and 180 seconds." }, 400);
-      comparison = { ...saved, actual };
+      comparison = { ...saved, actual, contributionId: id };
     }
 
     insert.run(id, payload, new Date().toISOString());
@@ -148,7 +167,7 @@ export function privateContributions(db: Database, origin: string) {
   return async (request: Request) => {
     const url = new URL(request.url);
     const source = request.headers.get("origin");
-    if (url.pathname === "/api/lap-forecasts") {
+    if (url.pathname === "/api/lap-forecasts" || url.pathname.startsWith("/api/lap-forecasts/")) {
       if (source !== origin && (source !== null || request.method !== "GET")) {
         return json({ error: "Open the GripCast dashboard to access lap forecasts." }, 403);
       }

@@ -21,7 +21,8 @@ export function createHandler(accounts: Accounts, config: HttpConfig) {
       }
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       if (request.method === "GET" && url.pathname === "/health") return json({ ok: true });
-      if (config.contribute && (url.pathname === "/api/contribute" || url.pathname === "/api/lap-forecasts")) {
+      if (config.contribute && (url.pathname === "/api/contribute" || url.pathname === "/api/lap-forecasts"
+        || url.pathname.startsWith("/api/lap-forecasts/"))) {
         return await config.contribute(request);
       }
       if (request.method === "POST" && url.pathname === "/api/imessage/webhook") {
